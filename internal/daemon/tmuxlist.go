@@ -139,22 +139,26 @@ func dropStaleLinked() {
 // staleLinked returns the sessions of list-sessions' lines to delete.
 func staleLinked(out string, now time.Time) []string {
 	var lines [][]string
-	// The groups with a session other than Lys's: killing the last of a
-	// group would kill its windows.
-	held := map[string]bool{}
+	groups := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 4 {
 			continue
 		}
 		lines = append(lines, f)
-		if !isLysLinked(f[0]) && f[3] != "" {
+		groups[f[0]] = f[3]
+	}
+	// The groups with a session other than Lys's views: killing the last of
+	// a group would kill its windows.
+	held := map[string]bool{}
+	for _, f := range lines {
+		if !isLysView(f[0], groups) && f[3] != "" {
 			held[f[3]] = true
 		}
 	}
 	var names []string
 	for _, f := range lines {
-		if f[1] != "0" || !isLysLinked(f[0]) || !held[f[3]] {
+		if f[1] != "0" || !isLysView(f[0], groups) || !held[f[3]] {
 			continue
 		}
 		if created, err := strconv.ParseInt(f[2], 10, 64); err == nil && now.Sub(time.Unix(created, 0)) > time.Minute {

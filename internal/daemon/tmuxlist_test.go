@@ -108,7 +108,9 @@ func TestStaleLinked(t *testing.T) {
 		"gone-lys-5678\t0\t100\tgone\n" + // hold its windows, and stay
 		"solo-lys-9abc\t0\t100\t\n" + // in no group: stays
 		"new-lys\t0\t100\tnew\n" + // as 2.0.1 names it, old: goes
-		"new\t1\t100\tnew\n"
+		"new\t1\t100\tnew\n" +
+		"mine-lys\t0\t100\tmine\n" + // a session of the user's, grouped by hand
+		"other\t1\t100\tmine\n" // with another: stays
 	if got := staleLinked(out, now); len(got) != 2 || got[0] != "work-lys-ab12" || got[1] != "new-lys" {
 		t.Errorf("staleLinked = %q", got)
 	}

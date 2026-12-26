@@ -300,7 +300,8 @@ func (d *Daemon) tmuxSession(p proto.TmuxSessionParams) error {
 		}
 		args := []string{"kill-session", "-t", "=" + p.Session}
 		for n, g := range names {
-			if n != p.Session && group != "" && g == group && isLinkedSession(n) {
+			// Its views, not a session of the user's named as one.
+			if n != p.Session && group != "" && g == group && isLinkedSession(n) && (!isLysLinked(n) || isLysView(n, names)) {
 				args = append(args, ";", "kill-session", "-t", "="+n)
 			}
 		}
