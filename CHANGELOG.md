@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1
+
+- The tmux sessions Lys makes to show a window are named after the
+  session, as work-lys, so `tmux ls` stays easy to read. A second view of
+  the same session is numbered, as work-lys-2.
+- Windows opened at the same moment, as after a restart, no longer fail
+  to show.
+
 ## 2.0.0
 
 Lys 2 is a rebuild of Lys on Kero v2.
