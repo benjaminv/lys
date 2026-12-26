@@ -4,15 +4,15 @@
 
 Lys 2 is a rebuild of Lys on Kero v2.
 
-- Your tmux sessions and windows are in the sidebar, on this Mac and on
-  every machine you reach over SSH. Click a window to open it; drag windows
-  and sessions to reorder them; fold a session or a whole machine.
-- Agents in tmux windows show working, needs you and finished, notify you,
-  and count in the Dock badge. Keep computer awake while agents work counts
-  them too.
-- Inside Lys, a remote machine's tmux bar takes the machine's colour.
+- tmux sessions and windows are listed in the sidebar, on your Mac and on
+  every SSH machine. Click a window to open it. Drag windows and sessions
+  to reorder them. Fold a session or a whole machine.
+- Agents in tmux windows show when they're working, need you or have
+  finished. They send notifications and count in the Dock badge. Keep
+  computer awake while agents work counts them too.
+- Inside Lys, a remote machine's tmux status bar takes the machine's colour.
 - Port forwarding: Settings › Port Forwarding keeps SSH tunnels open, and
-  brings in the ones Lys 1.x had.
+  imports the tunnels set up in Lys 1.x.
 - Lys updates itself, and updates the Lys server on your other machines
   from Settings › Hosts.
 
