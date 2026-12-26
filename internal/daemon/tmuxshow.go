@@ -369,34 +369,68 @@ func switchTmux(v tmuxView, p proto.TmuxShowParams) error {
 	// session gone since the list makes a new, empty group of the name.
 	args := append([]string{}, v.socket...)
 	args = append(args, "has-session", "-t", "="+p.Session)
-	target := v.session
-	if v.clients == 1 && isLinkedTo(v.session, p.Session) {
-		args = append(args, ";", "select-window", "-t", "="+v.session+":"+strconv.Itoa(p.Index))
-	} else {
-		target = shell.TmuxLinked(p.Session, shell.TmuxSessions(v.bin, v.socket))
-		args = append(args,
-			";", "new-session", "-d", "-t", "="+p.Session, "-s", target,
-			";", "select-window", "-t", "="+target+":"+strconv.Itoa(p.Index),
-			";", "switch-client", "-c", v.tty, "-t", "="+target)
+	groups := shell.TmuxGroups(v.bin, v.socket)
+	inPlace := v.clients == 1 && isLinkedTo(v.session, p.Session) && isLysView(v.session, groups) &&
+		groups[v.session] == groups[p.Session]
+	var taken []string
+	for name := range groups {
+		taken = append(taken, name)
 	}
-	if p.Pane != "" {
-		// Selecting a pane changes its window's, never a session's window.
-		args = append(args, ";", "select-pane", "-t", p.Pane)
+	head := args
+	// Another view made at the same moment may take the name this read as
+	// free: this takes the next.
+	for range 20 {
+		args := slices.Clone(head)
+		target := v.session
+		if inPlace {
+			args = append(args, ";", "select-window", "-t", "="+v.session+":"+strconv.Itoa(p.Index))
+		} else {
+			target = shell.TmuxLinked(p.Session, taken)
+			args = append(args,
+				";", "new-session", "-d", "-t", "="+p.Session, "-s", target,
+				";", "select-window", "-t", "="+target+":"+strconv.Itoa(p.Index),
+				";", "switch-client", "-c", v.tty, "-t", "="+target)
+		}
+		if p.Pane != "" {
+			// Selecting a pane changes its window's, never a session's window.
+			args = append(args, ";", "select-pane", "-t", p.Pane)
+		}
+		// Last, so that tmux stops at nothing that matters should it fail.
+		if style := shell.TmuxBar(p.Bar); style != "" {
+			args = append(args, ";", "set-option", "-t", "="+target+":", "status-style", style)
+		}
+		out, err := tmuxCommand(ctx, v.bin, args...).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if inPlace || !strings.Contains(string(out), "duplicate session") {
+			return errors.New(strings.TrimSpace(string(out)))
+		}
+		taken = append(taken, target)
 	}
-	// Last, so that tmux stops at nothing that matters should it fail.
-	if style := shell.TmuxBar(p.Bar); style != "" {
-		args = append(args, ";", "set-option", "-t", "="+target+":", "status-style", style)
+	return errors.New("no free name for a view of " + p.Session)
+}
+
+// isLysView reports whether a session is a view Lys made: named as one,
+// and in the group of the session it is named after. A session of the
+// user's that only ends as a view's name would, as notes-lys, is none,
+// and never deleted for having no client.
+func isLysView(name string, groups map[string]string) bool {
+	suffix, ok := lysLinkSuffix(name)
+	if !ok {
+		return false
 	}
-	if out, err := tmuxCommand(ctx, v.bin, args...).CombinedOutput(); err != nil {
-		return errors.New(strings.TrimSpace(string(out)))
-	}
-	return nil
+	group := groups[name]
+	return group != "" && groups[strings.TrimSuffix(name, suffix)] == group
 }
 
 // keepLinked has tmux delete a linked session once no client shows it.
 // keep-group (tmux 3.4) keeps it while it is the last of its group; older
 // tmux takes on.
 func keepLinked(bin string, socket []string, linked string) {
+	if !isLysView(linked, shell.TmuxGroups(bin, socket)) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	set := func(v string) error {

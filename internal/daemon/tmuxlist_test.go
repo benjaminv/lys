@@ -121,3 +121,20 @@ func TestTmuxSessionName(t *testing.T) {
 		}
 	}
 }
+
+// Only a session in the group of the one it is named after is a view: a
+// session of the user's named as one is never deleted for it.
+func TestIsLysView(t *testing.T) {
+	groups := map[string]string{
+		"board": "cto", "board-lys": "cto", "board-lys-2": "cto", "board-lys-ab12": "cto",
+		"notes-lys": "", "notes": "", "web-lys": "web-lys", "x-lys": "x",
+	}
+	for name, want := range map[string]bool{
+		"board-lys": true, "board-lys-2": true, "board-lys-ab12": true,
+		"notes-lys": false, "web-lys": false, "x-lys": false, "board": false,
+	} {
+		if got := isLysView(name, groups); got != want {
+			t.Errorf("isLysView(%q) = %v", name, got)
+		}
+	}
+}

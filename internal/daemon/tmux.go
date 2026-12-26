@@ -157,6 +157,9 @@ func (s *pane) followTmux(member int, now time.Time) {
 		defer s.mu.Unlock()
 		s.tmuxAsking = false
 		if !ok {
+			// No client now: a view made again under the same name, as a
+			// restored pane's, is to be kept anew.
+			s.tmuxKept = ""
 			return
 		}
 		if v.session != s.tmuxKept && isLysLinked(v.session) {

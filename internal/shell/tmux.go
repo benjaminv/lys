@@ -40,15 +40,33 @@ func TmuxLinked(session string, taken []string) string {
 // TmuxSessions are the names of a tmux server's sessions, socket its -L
 // or -S; none when it cannot tell.
 func TmuxSessions(bin string, socket []string) []string {
+	var names []string
+	for name := range TmuxGroups(bin, socket) {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// TmuxGroups are a tmux server's sessions, each with its group ("" for
+// none); none when it cannot tell.
+func TmuxGroups(bin string, socket []string) map[string]string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// -u: a name of other than ASCII would read as _ without a UTF-8 locale.
-	args := append(append([]string{"-u"}, socket...), "list-sessions", "-F", "#{session_name}")
+	args := append(append([]string{"-u"}, socket...), "list-sessions", "-F", "#{session_name}\t#{session_group}")
 	out, err := exec.CommandContext(ctx, bin, args...).Output()
 	if err != nil {
 		return nil
 	}
-	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	groups := map[string]string{}
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		name, group, _ := strings.Cut(line, "\t")
+		if name != "" {
+			groups[name] = group
+		}
+	}
+	return groups
 }
 
 // TmuxBar is the status-style of a tmux status bar coloured c, #rrggbb,
