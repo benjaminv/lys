@@ -16,3 +16,19 @@ func TestTmuxBar(t *testing.T) {
 		}
 	}
 }
+
+func TestTmuxLinked(t *testing.T) {
+	for _, c := range []struct {
+		taken []string
+		want  string
+	}{
+		{nil, "board-lys"},
+		{[]string{"board", "board-lys-ab12"}, "board-lys"},
+		{[]string{"board", "board-lys"}, "board-lys-2"},
+		{[]string{"board-lys", "board-lys-2"}, "board-lys-3"},
+	} {
+		if got := TmuxLinked("board", c.taken); got != c.want {
+			t.Errorf("TmuxLinked(board, %q) = %q, want %q", c.taken, got, c.want)
+		}
+	}
+}

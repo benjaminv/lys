@@ -1,10 +1,14 @@
 package shell
 
 import (
-	"crypto/rand"
+	"context"
 	"encoding/hex"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // Tmux returns the path of tmux: on PATH, else in Homebrew's or the
@@ -23,11 +27,28 @@ func Tmux() string {
 }
 
 // TmuxLinked names a new tmux session linked to session's, for Lys to
-// show one of its windows: session-lys-ab12.
-func TmuxLinked(session string) string {
-	b := make([]byte, 2)
-	rand.Read(b)
-	return session + "-lys-" + hex.EncodeToString(b)
+// show one of its windows: session-lys, or session-lys-2 and on while
+// another view of it holds that, of the sessions taken.
+func TmuxLinked(session string, taken []string) string {
+	name := session + "-lys"
+	for n := 2; slices.Contains(taken, name); n++ {
+		name = session + "-lys-" + strconv.Itoa(n)
+	}
+	return name
+}
+
+// TmuxSessions are the names of a tmux server's sessions, socket its -L
+// or -S; none when it cannot tell.
+func TmuxSessions(bin string, socket []string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// -u: a name of other than ASCII would read as _ without a UTF-8 locale.
+	args := append(append([]string{"-u"}, socket...), "list-sessions", "-F", "#{session_name}")
+	out, err := exec.CommandContext(ctx, bin, args...).Output()
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 }
 
 // TmuxBar is the status-style of a tmux status bar coloured c, #rrggbb,

@@ -247,17 +247,36 @@ func parseTmuxList(out string) ([]proto.TmuxWindow, map[string]string) {
 }
 
 // isLinkedSession reports whether a session is one Lys or Kero linked to
-// a user's (name-lys-ab12, name-kero-ab12), to show one of its windows.
+// a user's (name-lys, name-lys-2, name-kero-ab12; before 2.0.1
+// name-lys-ab12), to show one of its windows.
 func isLinkedSession(name string) bool {
-	for _, sep := range []string{"-lys-", "-kero-"} {
-		if i := strings.LastIndex(name, sep); i > 0 {
-			rest := name[i+len(sep):]
-			if len(rest) == 4 && strings.Trim(rest, "0123456789abcdef") == "" {
-				return true
-			}
-		}
+	if _, ok := lysLinkSuffix(name); ok {
+		return true
+	}
+	if i := strings.LastIndex(name, "-kero-"); i > 0 {
+		rest := name[i+len("-kero-"):]
+		return len(rest) == 4 && strings.Trim(rest, "0123456789abcdef") == ""
 	}
 	return false
+}
+
+// lysLinkSuffix is the part of a session Lys linked that follows the
+// name of the session it shows: -lys, -lys-2 and on, or -lys-ab12.
+func lysLinkSuffix(name string) (string, bool) {
+	if strings.HasSuffix(name, "-lys") && len(name) > len("-lys") {
+		return "-lys", true
+	}
+	i := strings.LastIndex(name, "-lys-")
+	if i <= 0 {
+		return "", false
+	}
+	rest := name[i+len("-lys-"):]
+	number := rest != "" && rest[0] != '0' && strings.Trim(rest, "0123456789") == ""
+	old := len(rest) == 4 && strings.Trim(rest, "0123456789abcdef") == ""
+	if number || old {
+		return name[i:], true
+	}
+	return "", false
 }
 
 // isVersion reports whether a name is a version, as 2.1.50.

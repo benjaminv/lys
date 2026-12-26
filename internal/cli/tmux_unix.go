@@ -16,19 +16,24 @@ import (
 // each run, so that the window's other clients stay on theirs. --bar
 // colours that session's status bar, the user's others keeping theirs.
 func tmuxAttach(args []string) error {
-	argv, err := tmuxAttachArgv(args)
-	if err != nil {
-		return err
-	}
 	bin := shell.Tmux()
 	if bin == "" {
 		return errors.New("tmux is not installed")
 	}
+	var socket []string
+	if len(args) >= 2 && args[0] == "-L" {
+		socket = args[:2]
+	}
+	argv, err := tmuxAttachArgv(args, shell.TmuxSessions(bin, socket))
+	if err != nil {
+		return err
+	}
 	return syscall.Exec(bin, argv, os.Environ())
 }
 
-// tmuxAttachArgv is tmux's command line for tmuxAttach's arguments.
-func tmuxAttachArgv(args []string) ([]string, error) {
+// tmuxAttachArgv is tmux's command line for tmuxAttach's arguments, the
+// server's sessions taken.
+func tmuxAttachArgv(args, taken []string) ([]string, error) {
 	var socket []string
 	if len(args) >= 2 && args[0] == "-L" {
 		socket, args = args[:2], args[2:]
@@ -41,7 +46,7 @@ func tmuxAttachArgv(args []string) ([]string, error) {
 		return nil, usageErr("lys __tmux [-L server] [--bar #rrggbb] <session> <index> [pane]")
 	}
 	session, index := args[0], args[1]
-	linked := shell.TmuxLinked(session)
+	linked := shell.TmuxLinked(session, taken)
 	argv := append([]string{"tmux"}, socket...)
 	// tmux stops at a failed command: without this, new-session -t on a
 	// session gone makes a new, empty group of the name.

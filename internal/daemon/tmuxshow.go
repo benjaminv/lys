@@ -373,7 +373,7 @@ func switchTmux(v tmuxView, p proto.TmuxShowParams) error {
 	if v.clients == 1 && isLinkedTo(v.session, p.Session) {
 		args = append(args, ";", "select-window", "-t", "="+v.session+":"+strconv.Itoa(p.Index))
 	} else {
-		target = shell.TmuxLinked(p.Session)
+		target = shell.TmuxLinked(p.Session, shell.TmuxSessions(v.bin, v.socket))
 		args = append(args,
 			";", "new-session", "-d", "-t", "="+p.Session, "-s", target,
 			";", "select-window", "-t", "="+target+":"+strconv.Itoa(p.Index),
@@ -408,16 +408,22 @@ func keepLinked(bin string, socket []string, linked string) {
 }
 
 // isLysLinked reports whether a session is one Lys linked to another's
-// (name-lys-ab12), which tmux.show makes.
+// (name-lys, name-lys-2, or before 2.0.1 name-lys-ab12), which tmux.show
+// makes.
 func isLysLinked(name string) bool {
-	i := strings.LastIndex(name, "-lys-")
-	return i > 0 && isLinkedSession(name)
+	_, ok := lysLinkSuffix(name)
+	return ok
 }
 
 // isLinkedTo reports whether name is a session Lys or Kero linked to
 // session's.
 func isLinkedTo(name, session string) bool {
 	rest, ok := strings.CutPrefix(name, session)
-	return ok && isLinkedSession(name) && (len(rest) == len("-lys-ab12") && strings.HasPrefix(rest, "-lys-") ||
-		len(rest) == len("-kero-ab12") && strings.HasPrefix(rest, "-kero-"))
+	if !ok || !isLinkedSession(name) {
+		return false
+	}
+	if suffix, ok := lysLinkSuffix(name); ok && suffix == rest {
+		return true
+	}
+	return len(rest) == len("-kero-ab12") && strings.HasPrefix(rest, "-kero-")
 }

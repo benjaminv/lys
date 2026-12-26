@@ -40,7 +40,8 @@ func TestSplitScreens(t *testing.T) {
 }
 
 func TestIsLinkedSession(t *testing.T) {
-	for name, want := range map[string]bool{"cto-lys-ab12": true, "cto-kero-0507": true, "cto": false, "my-lys-app": false, "a-lys-xyz1": false} {
+	for name, want := range map[string]bool{"cto-lys-ab12": true, "cto-kero-0507": true, "cto": false, "my-lys-app": false, "a-lys-xyz1": false,
+		"cto-lys": true, "cto-lys-2": true, "cto-lys-12": true, "cto-lys-02": false, "-lys": false} {
 		if isLinkedSession(name) != want {
 			t.Errorf("isLinkedSession(%q) = %v", name, !want)
 		}
@@ -57,6 +58,10 @@ func TestIsLinkedTo(t *testing.T) {
 		{"work-lys-ab12", "wor", false},
 		{"my-work-lys-ab12", "work", false},
 		{"work", "work", false},
+		{"work-lys", "work", true},
+		{"work-lys-2", "work", true},
+		{"work-lys", "wor", false},
+		{"work-lys-2", "work-lys", false},
 	} {
 		if got := isLinkedTo(c.name, c.session); got != c.want {
 			t.Errorf("isLinkedTo(%q, %q) = %v", c.name, c.session, got)
@@ -101,8 +106,10 @@ func TestStaleLinked(t *testing.T) {
 		"work-kero-ab12\t0\t100\twork\n" + // Kero's: stays
 		"gone-lys-1234\t0\t100\tgone\n" + // its group's original gone: they
 		"gone-lys-5678\t0\t100\tgone\n" + // hold its windows, and stay
-		"solo-lys-9abc\t0\t100\t\n" // in no group: stays
-	if got := staleLinked(out, now); len(got) != 1 || got[0] != "work-lys-ab12" {
+		"solo-lys-9abc\t0\t100\t\n" + // in no group: stays
+		"new-lys\t0\t100\tnew\n" + // as 2.0.1 names it, old: goes
+		"new\t1\t100\tnew\n"
+	if got := staleLinked(out, now); len(got) != 2 || got[0] != "work-lys-ab12" || got[1] != "new-lys" {
 		t.Errorf("staleLinked = %q", got)
 	}
 }
