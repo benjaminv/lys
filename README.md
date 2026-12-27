@@ -22,7 +22,7 @@ To run sessions on a Linux server, a Mac or a Windows PC, install the server bui
 curl -fsSL https://github.com/benjaminv/lys/releases/latest/download/install-server.sh | sh
 ```
 
-See the [docs](docs/index.md) for more. They still describe Kero, whose commands Lys takes under the name `lys`.
+See the [docs](docs/index.md) for more.
 
 ## Prior art
 
