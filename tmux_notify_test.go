@@ -127,3 +127,21 @@ func TestTmuxReconnectQuiet(t *testing.T) {
 		t.Fatalf("told %q, want one", told)
 	}
 }
+
+// The footer counts tmux's agents, and not the view that shows one of
+// them, as the Dock's badge does.
+func TestFooterCountsTmux(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	cmd := []string{"lys", "__tmux", "work", "1"}
+	view := proto.Pane{ID: "vp", Command: cmd, Tmux: "%1", Process: "tmux", Status: proto.Working, Progress: -1}
+	a.st.Sessions = append(a.st.Sessions, proto.Session{ID: "v", Pane: view, Panes: []proto.Pane{view}})
+	a.mergeState(h, a.st)
+	h.tmux[0].Status, h.tmux[2].Status, h.tmux[1].Status = proto.Working, proto.Working, proto.Idle
+	a.tmuxUnread = map[string]bool{tmuxKey(h, h.tmux[1]): true}
+	if n := a.footerCount(footerWorking, tmuxWorking); n != 2 {
+		t.Errorf("working %d, want api and cto", n)
+	}
+	if n := a.footerCount(footerDone, tmuxDone); n != 1 {
+		t.Errorf("done %d, want web", n)
+	}
+}

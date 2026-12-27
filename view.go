@@ -897,12 +897,9 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 			if a.daemonStale() {
 				a.restartChip(c, pal)
 			}
-			waiting := func(s *proto.Session) bool { return s.Status == proto.Waiting }
-			working := func(s *proto.Session) bool { return s.Status == proto.Working }
-			done := func(s *proto.Session) bool { return s.Status == proto.Idle && s.Unread }
-			a.footerChip(c, pal, proto.Waiting, false, waiting, pal.attention, locales.FooterNeedsYou, a.tip(locales.FooterGoToIt(), "session.attention"), a.jumpToAttention)
-			a.footerChip(c, pal, proto.Working, false, working, pal.textMuted, locales.FooterWorking, locales.FooterGoToIt(), nil)
-			a.footerChip(c, pal, proto.Idle, true, done, pal.textMuted, locales.FooterDone, locales.FooterGoToIt(), nil)
+			a.footerChip(c, pal, proto.Waiting, false, footerWaiting, tmuxWaiting, pal.attention, locales.FooterNeedsYou, a.tip(locales.FooterGoToIt(), "session.attention"), a.jumpToAttention)
+			a.footerChip(c, pal, proto.Working, false, footerWorking, tmuxWorking, pal.textMuted, locales.FooterWorking, locales.FooterGoToIt(), nil)
+			a.footerChip(c, pal, proto.Idle, true, footerDone, tmuxDone, pal.textMuted, locales.FooterDone, locales.FooterGoToIt(), nil)
 		case connConnecting:
 			a.footerNote(c, pal, pal.textFaint, locales.StatusConnecting())
 		default:
@@ -915,17 +912,8 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 // icon and the count, in fg; a click goes to the next of them, by jump,
 // or else after the one shown. one and many word its label and tooltip,
 // as "%d session needs you". It shows nothing while none is.
-func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bool, is func(*proto.Session) bool, fg ui.Color, say func(int) string, hint string, jump func()) {
-	n := 0
-	for i := range a.st.Sessions {
-		// A host the app lost says nothing new, as for the Dock's badge.
-		if h := a.hostOf(a.st.Sessions[i].ID); h.remote() && h.conn != connReady {
-			continue
-		}
-		if is(&a.st.Sessions[i]) {
-			n++
-		}
-	}
+func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bool, is func(*proto.Session) bool, tmux func(proto.TmuxWindow, bool) bool, fg ui.Color, say func(int) string, hint string, jump func()) {
+	n := a.footerCount(is, tmux)
 	if n == 0 {
 		return
 	}
@@ -941,10 +929,41 @@ func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bo
 	})
 	if b.Clicked() {
 		if jump == nil {
-			jump = func() { a.jumpTo(is) }
+			jump = func() {
+				if !a.jumpTo(is) {
+					a.jumpToTmux(string(st), tmux)
+				}
+			}
 		}
 		jump()
 	}
+}
+
+// The footer chips' sessions and tmux windows.
+func footerWaiting(s *proto.Session) bool         { return s.Status == proto.Waiting }
+func footerWorking(s *proto.Session) bool         { return s.Status == proto.Working }
+func footerDone(s *proto.Session) bool            { return s.Status == proto.Idle && s.Unread }
+func tmuxWaiting(w proto.TmuxWindow, _ bool) bool { return w.Status == proto.Waiting }
+func tmuxWorking(w proto.TmuxWindow, _ bool) bool { return w.Status == proto.Working }
+func tmuxDone(w proto.TmuxWindow, unread bool) bool {
+	return w.Status == proto.Idle && unread
+}
+
+// footerCount is how many sessions is takes and tmux windows tmux takes,
+// as the Dock's badge counts them: of the hosts the app reaches, and not
+// the sessions that only show a tmux window, which the window counts for.
+func (a *App) footerCount(is func(*proto.Session) bool, tmux func(proto.TmuxWindow, bool) bool) int {
+	n := 0
+	for i := range a.st.Sessions {
+		s := &a.st.Sessions[i]
+		if h := a.hostOf(s.ID); h.remote() && h.conn != connReady || a.tmuxHidden(h, s) {
+			continue
+		}
+		if is(s) {
+			n++
+		}
+	}
+	return n + len(a.tmuxMatching(tmux))
 }
 
 // restartChip offers to restart kerod into this version of Kero, while it

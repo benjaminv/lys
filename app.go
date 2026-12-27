@@ -144,8 +144,10 @@ type App struct {
 	// The same for tmux windows, by tmuxKey, and those finished unseen.
 	tmuxStatuses map[string]proto.Status
 	tmuxUnread   map[string]bool
-	tmuxReady    map[string]bool    // the hosts connected at the last notifyTmux
-	tmuxNotice   func(title string) // for tests: takes the notifications instead
+	// The window each footer chip last went to, to go to the next.
+	tmuxJump   map[string]string
+	tmuxReady  map[string]bool    // the hosts connected at the last notifyTmux
+	tmuxNotice func(title string) // for tests: takes the notifications instead
 	// idleTime tells how long the user has not used the machine's keyboard
 	// or mouse (mygo.Power.IdleTime), 0 when the system does not tell; nil
 	// in tests.
@@ -1676,7 +1678,9 @@ func (a *App) groupKey(s *proto.Session) string {
 // one shown, else to the next with something unseen.
 func (a *App) jumpToAttention() {
 	if a.jumpTo(func(s *proto.Session) bool { return s.Status == proto.Waiting }) ||
-		a.jumpTo(func(s *proto.Session) bool { return s.Unread }) {
+		a.jumpToTmux("waiting", tmuxWaiting) ||
+		a.jumpTo(func(s *proto.Session) bool { return s.Unread }) ||
+		a.jumpToTmux("unread", func(_ proto.TmuxWindow, unread bool) bool { return unread }) {
 		return
 	}
 	a.toast(locales.ToastNothingNeedsYou())
