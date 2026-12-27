@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.2
+
+- The sidebar's footer counts the agents running in tmux among those
+  that need you, are working or are done, and its buttons go to them.
+
 ## 2.0.1
 
 - The tmux sessions Lys makes to show a window are named after the
