@@ -177,6 +177,13 @@ type tmuxShown struct {
 // sessions show, which count as sessions.
 func (a *App) tmuxMatching(want func(w proto.TmuxWindow, unread bool) bool) []tmuxShown {
 	var out []tmuxShown
+	a.tmuxEach(want, func(h *host, w proto.TmuxWindow) { out = append(out, tmuxShown{h, w}) })
+	return out
+}
+
+// tmuxEach calls fn with each window tmuxMatching would list, without the
+// list: the footer counts them each frame.
+func (a *App) tmuxEach(want func(w proto.TmuxWindow, unread bool) bool, fn func(*host, proto.TmuxWindow)) {
 	for _, h := range a.hosts {
 		if h.remote() && h.conn != connReady {
 			continue
@@ -186,10 +193,9 @@ func (a *App) tmuxMatching(want func(w proto.TmuxWindow, unread bool) bool) []tm
 			if w.Status == "" || inSessions[w.Pane] || !want(w, a.tmuxUnread[tmuxKey(h, w)]) {
 				continue
 			}
-			out = append(out, tmuxShown{h, w})
+			fn(h, w)
 		}
 	}
-	return out
 }
 
 // jumpToTmux shows the next of the windows want takes after the one last

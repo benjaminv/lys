@@ -963,7 +963,8 @@ func (a *App) footerCount(is func(*proto.Session) bool, tmux func(proto.TmuxWind
 			n++
 		}
 	}
-	return n + len(a.tmuxMatching(tmux))
+	a.tmuxEach(tmux, func(*host, proto.TmuxWindow) { n++ })
+	return n
 }
 
 // restartChip offers to restart kerod into this version of Kero, while it
