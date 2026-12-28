@@ -99,3 +99,26 @@ func TestSetupWritesThroughLinks(t *testing.T) {
 		}
 	}
 }
+
+// The pane records go under the user's session, not a view's name.
+func TestUserSession(t *testing.T) {
+	for _, script := range []string{"claude-pane-record", "claude-pane-rekey", "claude-pane-resume"} {
+		b, err := files.ReadFile("files/bin/" + script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		i := strings.Index(s, "user_session() {")
+		j := strings.Index(s[i:], "\n}\n")
+		fn := s[i : i+j+3]
+		for in, want := range map[string]string{
+			"cto": "cto", "cto-lys": "cto", "cto-lys-2": "cto", "cto-lys-12": "cto", "cto-lys-02": "cto-lys-02",
+			"cto-lys-ab12": "cto", "cto-kero-0f3a": "cto", "my-lys-app": "my-lys-app", "-lys": "-lys",
+		} {
+			out, err := exec.Command("/bin/sh", "-c", fn+`user_session "$1"`, "sh", in).Output()
+			if err != nil || string(out) != want {
+				t.Errorf("%s: user_session %s = %q, %v; want %s", script, in, out, err, want)
+			}
+		}
+	}
+}
