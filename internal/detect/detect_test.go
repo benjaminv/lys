@@ -48,6 +48,13 @@ func TestClaude(t *testing.T) {
 		{"title turning", Input{Screen: screen(t, "claude-idle.txt"), Title: "⠐ Probe"}, Working},
 		// A redraw at another width shows the same: still idle.
 		{"rewrapped", Input{Screen: strings.ReplaceAll(screen(t, "claude-idle.txt"), "────", "──"), Title: "✳ Claude Code"}, Idle},
+		// claude agents: a row with the spinner is an agent at work.
+		{"agents, one busy", Input{Screen: screen(t, "claude-agents.txt"), Title: "claude agents"}, Working},
+		{"agents, one busy and chosen", Input{Screen: strings.Replace(screen(t, "claude-agents.txt"), "  ✻ api", "❯ ✻ api", 1), Title: "claude agents"}, Working},
+		{"agents, a row open", Input{Screen: strings.Replace(screen(t, "claude-agents.txt"), "enter to resume · space to reply · ctrl+x to remove", "enter to collapse", 1), Title: "claude agents"}, Working},
+		{"agents, none busy", Input{Screen: strings.Replace(screen(t, "claude-agents.txt"), "✻", "∙", 1), Title: "claude agents"}, Idle},
+		// A finished turn's summary outside the dashboard stays idle.
+		{"turn summary", Input{Screen: strings.Replace(screen(t, "claude-idle.txt"), "\n", "\n✻ Worked for 2m 3s\n", 1), Title: "✳ Claude Code"}, Idle},
 	}
 	for _, c := range cases {
 		if got := Detect("claude", c.in); got.State != c.state {
