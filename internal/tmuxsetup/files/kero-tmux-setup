@@ -78,9 +78,23 @@ backup() {
   cp -p "$1" "$target" && say backup ok "$target"
 }
 
+# The file a path names, through any symbolic links: a rename over a link
+# would replace the link, as a ~/.tmux.conf linked from a dotfiles repo.
+# A loop, as macOS before 12.3 has no readlink -f.
+resolve_link() {
+  local p=$1 t n=0
+  while [ -L "$p" ] && [ $n -lt 40 ]; do
+    t=$(readlink "$p")
+    case "$t" in /*) p=$t ;; *) p=$(dirname "$p")/$t ;; esac
+    n=$((n + 1))
+  done
+  printf '%s\n' "$p"
+}
+
 # Write $2's content to $1 through a temporary file and a rename.
 install_file() {
-  local dest=$1 src=$2 mode_bits=${3:-644}
+  local dest src=$2 mode_bits=${3:-644}
+  dest=$(resolve_link "$1")
   mkdir -p "$(dirname "$dest")"
   if [ -f "$dest" ] && cmp -s "$src" "$dest"; then return 0; fi
   backup "$dest"
@@ -342,7 +356,8 @@ clone_plugin() {
 migrate_tmux_conf() {
   local kind; kind=$(tmux_conf_kind)
   [ "$kind" = migrated ] && return 0
-  local tmp="$TMUX_CONF.kero-tmp.$$" conf= blocks
+  local target; target=$(resolve_link "$TMUX_CONF")
+  local tmp="$target.kero-tmp.$$" conf= blocks
   if [ "$kind" != absent ]; then conf=$(cat "$TMUX_CONF"; echo x); conf=${conf%x}; fi
   if [ "$kind" = legacy ]; then
     blocks=$(cat "$here/legacy-restore-blocks.txt"; echo x); blocks=${blocks%x}
@@ -366,13 +381,14 @@ migrate_tmux_conf() {
       }
     }' > "$tmp" || { rm -f "$tmp"; return 1; }
   backup "$TMUX_CONF"
-  mv -f "$tmp" "$TMUX_CONF" && say tmux-conf migrated "$kind"
+  mv -f "$tmp" "$target" && say tmux-conf migrated "$kind"
 }
 
 add_hook() {
   hook_present && return 0
   mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
-  local tmp="$CLAUDE_SETTINGS.kero-tmp.$$" before= base='{}'
+  local target; target=$(resolve_link "$CLAUDE_SETTINGS")
+  local tmp="$target.kero-tmp.$$" before= base='{}'
   [ -f "$CLAUDE_SETTINGS" ] && { before=$(cksum < "$CLAUDE_SETTINGS"); base=$(cat "$CLAUDE_SETTINGS"); }
   # Adds only the entries missing from their event; the user's own hooks stay.
   printf '%s' "$base" | jq --slurpfile k "$here/claude-hook.json" "$HOOKS_JQ"' as $want
@@ -384,7 +400,7 @@ add_hook() {
     if [ "$(cksum < "$CLAUDE_SETTINGS")" != "$before" ]; then rm -f "$tmp"; say hook error "settings.json changed while writing; try again"; return 1; fi
     backup "$CLAUDE_SETTINGS"
   fi
-  mv -f "$tmp" "$CLAUDE_SETTINGS" && say hook added
+  mv -f "$tmp" "$target" && say hook added
 }
 
 install_agents() {

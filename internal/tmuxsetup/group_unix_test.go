@@ -5,6 +5,7 @@ package tmuxsetup
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,5 +40,62 @@ func TestRunScriptEndsWithItsChildren(t *testing.T) {
 	if syscall.Kill(pid, 0) == nil {
 		syscall.Kill(pid, syscall.SIGKILL)
 		t.Error("the child outlived the script")
+	}
+}
+
+// The setup writes through a symbolic link, as a ~/.tmux.conf linked from
+// a dotfiles repo, and keeps the link.
+func TestSetupWritesThroughLinks(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	if err := extract(dir); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(dir, "tmux", "kero-tmux-setup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The script's functions, without its run.
+	body := string(script)
+	body = body[:strings.LastIndex(body, "case \"$mode\" in")]
+	home := filepath.Join(dir, "home")
+	dots := filepath.Join(dir, "dots")
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	os.MkdirAll(filepath.Join(dots, "sub"), 0o700)
+	os.WriteFile(filepath.Join(dots, "sub", "tmux.conf"), []byte("set -g mouse on\n"), 0o600)
+	os.WriteFile(filepath.Join(dots, "settings.json"), []byte("{}\n"), 0o600)
+	// Relative, and through a second link.
+	os.Symlink(filepath.Join("..", "dots", "conf"), filepath.Join(home, ".tmux.conf"))
+	os.Symlink(filepath.Join("sub", "tmux.conf"), filepath.Join(dots, "conf"))
+	os.Symlink(filepath.Join(dots, "settings.json"), filepath.Join(home, ".claude", "settings.json"))
+	test := "migrate_tmux_conf\n"
+	jq := false
+	if _, err := exec.LookPath("jq"); err == nil {
+		jq = true
+		test += "add_hook\n"
+	}
+	sh := filepath.Join(dir, "tmux", "test-setup")
+	os.WriteFile(sh, []byte(body+test), 0o700)
+	cmd := exec.Command("/bin/bash", sh, "status")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if fi, err := os.Lstat(filepath.Join(home, ".tmux.conf")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("~/.tmux.conf is no link now: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dots, "sub", "tmux.conf")); !strings.Contains(string(b), "source-file ~/.config/kero/tmux.conf") {
+		t.Errorf("the linked file: %q (%s)", b, out)
+	}
+	if jq {
+		if fi, err := os.Lstat(filepath.Join(home, ".claude", "settings.json")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("settings.json is no link now: %v", err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dots, "settings.json")); !strings.Contains(string(b), "hooks") {
+			t.Errorf("the linked settings: %q (%s)", b, out)
+		}
 	}
 }
