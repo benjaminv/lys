@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.6
+
+- Renaming a session or tmux window in Lys renames the Claude
+  conversation in it too, when Claude is waiting with an empty prompt.
+
 ## 2.0.5
 
 - A tmux window you rename in Lys shows its new name in the sidebar, also
