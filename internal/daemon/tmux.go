@@ -143,6 +143,9 @@ func liveExe(exe string) bool {
 // pid runs in, 0 while a shell is in front. A pane started with its
 // program, as tmux new-window claude, has that program as pid, in front.
 func foregroundOf(pid int) int {
+	if pid <= 0 {
+		return 0
+	}
 	pg := termGroup(pid)
 	if pg <= 0 {
 		return 0
