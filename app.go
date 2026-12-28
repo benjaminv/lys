@@ -37,6 +37,7 @@ const (
 	connReady
 	connVersion // kerod of another version runs
 	connFailed
+	connIdle // a host on demand, not connected until the user opens something on it
 )
 
 // prefs are what the app remembers between runs; the sessions themselves
@@ -51,11 +52,14 @@ type prefs struct {
 	TmuxOrder map[string][]string `json:"tmuxOrder,omitempty"`
 	// Forwards: Lys 1.x's port forwards were added once (forwards.go).
 	Forwards bool `json:"forwards,omitempty"`
-	// SSHHosts: the hosts of ~/.ssh/config were added once (sshhosts.go).
-	SSHHosts      bool            `json:"sshHosts,omitempty"`
-	SidebarWidth  float32         `json:"sidebarWidth,omitempty"`
-	SidebarHidden bool            `json:"sidebarHidden,omitempty"`
-	Collapsed     map[string]bool `json:"collapsed,omitempty"`
+	// SSHHosts: the hosts of ~/.ssh/config were added once (sshhosts.go);
+	// SSHHostsOnDemand: those an earlier version added, connecting at each
+	// launch, were checked once, and made on demand unless used.
+	SSHHosts         bool            `json:"sshHosts,omitempty"`
+	SSHHostsOnDemand bool            `json:"sshHostsOnDemand,omitempty"`
+	SidebarWidth     float32         `json:"sidebarWidth,omitempty"`
+	SidebarHidden    bool            `json:"sidebarHidden,omitempty"`
+	Collapsed        map[string]bool `json:"collapsed,omitempty"`
 	// Expanded are the split sessions whose panes the sidebar lists under
 	// their rows, by id.
 	Expanded map[string]bool `json:"expanded,omitempty"`
@@ -147,6 +151,9 @@ type App struct {
 	tmuxReady    map[string]bool               // the hosts whose first state since connecting came (setState)
 	tmuxNotice   func(title string)            // for tests: takes the notifications instead
 	tmuxShowFn   func(*host, proto.TmuxWindow) // for tests: takes showTmux's windows instead
+	// sshCheck are the hosts an earlier version imported from
+	// ~/.ssh/config that this launch checks once (sshhosts.go).
+	sshCheck map[string]bool
 	// idleTime tells how long the user has not used the machine's keyboard
 	// or mouse (mygo.Power.IdleTime), 0 when the system does not tell; nil
 	// in tests.
@@ -404,6 +411,9 @@ func (a *App) setState(h *host, st proto.State) {
 	}
 	a.notify(first)
 	a.tmuxStateCame(h)
+	if hostFirst {
+		a.checkedSSHHost(h, len(st.Sessions) > 0 || len(st.Projects) > 0 || len(st.Tmux) > 0)
+	}
 	a.updateTitle()
 }
 
@@ -1327,6 +1337,7 @@ func (a *App) newSession(projectID string) {
 // the one of the session shown there, else the first.
 func (a *App) newSessionOn(h *host, projectID string) {
 	if h.cl == nil {
+		a.useHost(h, func() { a.newSessionOn(h, projectID) })
 		return
 	}
 	p := proto.CreateParams{Project: projectID}

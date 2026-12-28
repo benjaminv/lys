@@ -6394,6 +6394,36 @@ func (msgs Messages) HostStaleBuildTip(host string, version string) string {
 	return Catalog.Format(msgs.locale, "hostStaleBuildTip", map[string]any{"host": host, "version": version})
 }
 
+// HostConnectingTo says "Connecting to {host}…"
+// in the language the app shows.
+func HostConnectingTo(host string) string { return In(i18n.Locale()).HostConnectingTo(host) }
+
+// HostConnectingTo says "Connecting to {host}…"
+// in the language of msgs.
+func (msgs Messages) HostConnectingTo(host string) string {
+	return Catalog.Format(msgs.locale, "hostConnectingTo", map[string]any{"host": host})
+}
+
+// HostOnDemand says "Not connected: connects when you open something on it"
+// in the language the app shows.
+func HostOnDemand() string { return In(i18n.Locale()).HostOnDemand() }
+
+// HostOnDemand says "Not connected: connects when you open something on it"
+// in the language of msgs.
+func (msgs Messages) HostOnDemand() string {
+	return Catalog.Format(msgs.locale, "hostOnDemand", nil)
+}
+
+// HostConnect says "Connect"
+// in the language the app shows.
+func HostConnect() string { return In(i18n.Locale()).HostConnect() }
+
+// HostConnect says "Connect"
+// in the language of msgs.
+func (msgs Messages) HostConnect() string {
+	return Catalog.Format(msgs.locale, "hostConnect", nil)
+}
+
 // HostStaleTip says "The service on {host} still runs Lys {was}, and Lys {version} is installed there: restart it to run the new version."
 // in the language the app shows.
 func HostStaleTip(host string, was string, version string) string {

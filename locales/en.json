@@ -1059,6 +1059,16 @@
       }
     }
   },
+  "hostConnectingTo": "Connecting to {host}…",
+  "@hostConnectingTo": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "hostOnDemand": "Not connected: connects when you open something on it",
+  "hostConnect": "Connect",
   "hostStaleTip": "The service on {host} still runs Lys {was}, and Lys {version} is installed there: restart it to run the new version.",
   "@hostStaleTip": {
     "placeholders": {

@@ -147,6 +147,12 @@ type Host struct {
 	// Tmux runs the host's new sessions in tmux, where they outlive Lys
 	// and plain ssh reaches them: the sidebar lists its tmux windows.
 	Tmux bool `json:"tmux,omitempty"`
+	// OnDemand connects to the host only once the user opens something
+	// on it, and never again on its own while that fails: one of
+	// ~/.ssh/config, which the app lists without asking, may be a work
+	// server that locks out repeated logins. The first connection made
+	// clears it.
+	OnDemand bool `json:"onDemand,omitempty"`
 }
 
 // HostColors are the colors a host takes.
@@ -644,8 +650,8 @@ func keroThemeName(bg string) string {
 }
 
 // ParseHost reads a host as the configuration's host key writes it:
-// name=address, then its options: remote-control, tmux, color=<one of
-// HostColors>.
+// name=address, then its options: remote-control, tmux, on-demand,
+// color=<one of HostColors>.
 func ParseHost(line string) (Host, error) {
 	name, rest, ok := strings.Cut(strings.TrimSpace(line), "=")
 	name = strings.TrimSpace(name)
@@ -667,12 +673,14 @@ func ParseHost(line string) (Host, error) {
 			h.RemoteControl = true
 		case o == "tmux":
 			h.Tmux = true
+		case o == "on-demand":
+			h.OnDemand = true
 		case k == "color" && slices.Contains(HostColors, v):
 			h.Color = v
 		case k == "color":
 			return Host{}, fmt.Errorf("%s: no color %q (%s)", name, v, strings.Join(HostColors, ", "))
 		default:
-			return Host{}, fmt.Errorf("%s: no option %q (remote-control, tmux, color=…)", name, o)
+			return Host{}, fmt.Errorf("%s: no option %q (remote-control, tmux, on-demand, color=…)", name, o)
 		}
 	}
 	return h, nil

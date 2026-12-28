@@ -222,6 +222,10 @@ func (a *App) hostRow(c *ui.Context, pal *palette, h *host) {
 				if button(c, "update", locales.HostUpdateAction(h.name), "", true, pal) {
 					a.offerHostUpdate(h)
 				}
+			case h.conn == connIdle:
+				if button(c, "connect", locales.HostConnect(), "", false, pal) {
+					a.reconnectHost(h)
+				}
 			}
 		})
 	})
@@ -305,6 +309,8 @@ func (a *App) hostStatus(h *host) string {
 		return a.hostProblem(h) + ": " + h.err
 	case h.conn == connVersion:
 		return a.hostVersionDetail(h)
+	case h.conn == connIdle:
+		return locales.HostOnDemand()
 	}
 	i := h.info
 	s := locales.HostConnected(i.Kero, i.OS+"/"+i.Arch, i.Hostname, i.User)
