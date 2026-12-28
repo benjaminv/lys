@@ -4,9 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
 	"kero/internal/proto"
 	"kero/internal/remote"
@@ -105,157 +103,33 @@ func sshConfig(home, path string, depth int) string {
 // as Lys 1.x showed them all, on demand: listed, and connected only once
 // the user opens something on one, as some are work servers that lock out
 // repeated logins. A name taken already is left as it is, and one removed
-// after does not come back. It is done once a save succeeds.
-//
-// Those an earlier version imported, connecting at each launch, are
-// checked once (sshCheck): see sshImported.
+// after does not come back. It is done once a save succeeds. Hosts an
+// earlier version imported keep connecting at launch, as they did.
 func (a *App) addSSHHosts() {
-	if a.prefs.SSHHosts && a.prefs.SSHHostsOnDemand {
+	if a.prefs.SSHHosts {
 		return
 	}
 	home := proto.Home()
-	names := sshHosts(sshConfig(home, filepath.Join(home, ".ssh", "config"), 0))
 	s := a.set.Clone()
-	if !a.prefs.SSHHosts {
-		for _, n := range names {
-			if s.Host(n) != nil {
-				continue
-			}
-			h, err := settings.ParseHost(n + "=" + n)
-			if err != nil {
-				continue
-			}
-			h.OnDemand = true
-			s.Hosts = append(s.Hosts, h)
+	for _, n := range sshHosts(sshConfig(home, filepath.Join(home, ".ssh", "config"), 0)) {
+		if s.Host(n) != nil {
+			continue
 		}
-		if len(s.Hosts) != len(a.set.Hosts) {
-			if settings.Save(s) != nil {
-				return // again at the next launch
-			}
-			a.set, a.applied = s, s.Clone()
+		h, err := settings.ParseHost(n + "=" + n)
+		if err != nil {
+			continue
 		}
-	} else {
-		a.sshCheck = map[string]bool{}
-		for _, h := range a.set.Hosts {
-			if a.sshImported(h, names) {
-				a.sshCheck[h.Name] = true
-			}
+		h.OnDemand = true
+		s.Hosts = append(s.Hosts, h)
+	}
+	if len(s.Hosts) != len(a.set.Hosts) {
+		if settings.Save(s) != nil {
+			return // again at the next launch
 		}
+		a.set, a.applied = s, s.Clone()
 	}
 	a.prefs.SSHHosts = true
-	if len(a.sshCheck) == 0 {
-		a.prefs.SSHHostsOnDemand = true
-	}
 	a.savePrefs()
-}
-
-// sshImported reports whether a host looks as an earlier version imported
-// it from ~/.ssh/config, connecting at each launch, and as the user never
-// used it: named and addressed by an alias there, with no option set, and
-// nothing of it in the app's memory (a fold, an order, a hidden tmux
-// session) or a port forward. Such a host connects once more, at this
-// launch: one that fails, or has no session, project or tmux window,
-// becomes on demand (checkedSSHHost).
-func (a *App) sshImported(h settings.Host, names []string) bool {
-	if h.RemoteControl || h.Tmux || h.Color != "" || h.OnDemand || !slices.Contains(names, h.Name) {
-		return false
-	}
-	if as, err := settings.ParseHost(h.Name + "=" + h.Name); err != nil || as.Addr != h.Addr {
-		return false
-	}
-	for _, k := range []string{"host:", "other:", "empty:", "tmuxhidden:"} {
-		if _, ok := a.prefs.Collapsed[k+h.Name]; ok {
-			return false
-		}
-	}
-	for k := range a.prefs.Collapsed {
-		if strings.HasPrefix(k, "tmux:"+h.Name+":") {
-			return false
-		}
-	}
-	for k := range a.prefs.TmuxHidden {
-		if strings.HasPrefix(k, h.Name+":") {
-			return false
-		}
-	}
-	if len(a.prefs.TmuxOrder[h.Name]) > 0 {
-		return false
-	}
-	for _, f := range a.set.Forwards {
-		if strings.EqualFold(f.Host, h.Name) {
-			return false
-		}
-	}
-	return true
-}
-
-// checkedSSHHost takes the one-off check of a host an earlier version
-// imported: used, as it has a session, a project or a tmux window, it
-// connects at launch as before; else it becomes on demand, and the app
-// lets go of it.
-func (a *App) checkedSSHHost(h *host, used bool) {
-	if !a.sshCheck[h.name] {
-		return
-	}
-	delete(a.sshCheck, h.name)
-	if len(a.sshCheck) == 0 && !a.sshDeferred {
-		a.prefs.SSHHostsOnDemand = true
-		a.savePrefs()
-	}
-	if used {
-		return
-	}
-	a.setOnDemand(h, true)
-	a.idleHost(h)
-}
-
-// sshCheckLater leaves a checked host that failed for a reason that may
-// pass, as asleep, idle for this launch, unsaved: a later launch, where it
-// connects, checks it again.
-func (a *App) sshCheckLater(h *host) {
-	if !a.sshCheck[h.name] {
-		return
-	}
-	delete(a.sshCheck, h.name)
-	a.sshDeferred = true
-	a.idleHost(h)
-}
-
-// idleHost lets go of a host the check left idle, keeping a row of it.
-func (a *App) idleHost(h *host) {
-	a.closeHost(h)
-	h.conn, h.err, h.errKind, h.demoted = connIdle, "", nil, true
-}
-
-// sshCheckWait is how long the check waits after a host's first state for
-// its tmux windows: kerod lists them only once an app follows, after the
-// first state.
-const sshCheckWait = 5 * time.Second
-
-// sshCheckState takes a checked host's state: one with a session, a
-// project or a tmux window is used; else, its first, the check decides a
-// moment later (sshCheckSettle), once its tmux list came.
-func (a *App) sshCheckState(h *host, st proto.State, hostFirst bool) {
-	if !a.sshCheck[h.name] {
-		return
-	}
-	if len(st.Sessions) > 0 || len(st.Projects) > 0 || len(st.Tmux) > 0 {
-		a.checkedSSHHost(h, true)
-		return
-	}
-	if hostFirst {
-		gen := h.gen
-		time.AfterFunc(sshCheckWait, func() { a.update(func() { a.sshCheckSettle(h, gen) }) })
-	}
-}
-
-// sshCheckSettle decides the check of a host whose states showed nothing
-// of the user's, on the connection gen, unless that one is gone.
-func (a *App) sshCheckSettle(h *host, gen int) {
-	if h.gen != gen || h.conn != connReady {
-		return
-	}
-	a.checkedSSHHost(h, len(a.sessionsOf(h)) > 0 || len(a.projectsOf(h)) > 0 || len(h.tmux) > 0)
 }
 
 // setOnDemand sets whether a host connects only once used, in the

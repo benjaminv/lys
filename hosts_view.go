@@ -30,9 +30,10 @@ var (
 
 // hostNeedsRow reports whether a host has a row of its own in the
 // sidebar, besides its groups: while it can't be reached, wants updating
-// first, or is busy with what the user asked, as installing Kero.
+// first, is busy with what the user asked, as installing Kero, or, on
+// demand, waits for a click to connect.
 func (a *App) hostNeedsRow(h *host) bool {
-	return h.busy != "" || h.conn == connFailed || h.conn == connVersion || h.demoted && h.conn == connIdle
+	return h.busy != "" || h.conn == connFailed || h.conn == connVersion || h.conn == connIdle
 }
 
 // hostHeader is a remote host's name, with how the app stands with it: a
