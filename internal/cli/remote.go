@@ -443,7 +443,7 @@ func bridge(args []string) error {
 			defer s.Close()
 			conn, err := client.Local{}.Dial()
 			if err != nil {
-				b, _ := json.Marshal(proto.Welcome{Version: proto.Version, Error: "kerod: " + err.Error()})
+				b, _ := json.Marshal(proto.Welcome{Version: proto.Version, Error: "lysd: " + err.Error()})
 				s.Write(append(b, '\n'))
 				return
 			}

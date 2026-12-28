@@ -35,7 +35,7 @@ func main() {
 		switch {
 		case os.Args[1] == "__kerod":
 			if err := daemon.Run(daemon.Options{}); err != nil {
-				fmt.Fprintln(os.Stderr, "kerod:", err)
+				fmt.Fprintln(os.Stderr, "lysd:", err)
 				os.Exit(1)
 			}
 			return

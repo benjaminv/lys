@@ -194,7 +194,7 @@ function Install-Lys {
 
 	$running = $false
 	if ($upgrade) {
-		$running = [bool](Quiet daemon status | Select-String -Quiet '^(lysd|kerod) [0-9]+ running')
+		$running = [bool](Quiet daemon status | Select-String -Quiet '^(lysd|kerod) ([0-9]+ running|is running, of another version)')
 	}
 	if ($running) {
 		# Never a restart unasked: it would end the programs of the sessions.

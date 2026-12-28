@@ -290,7 +290,7 @@ func (d *Daemon) create(p proto.CreateParams) (proto.Session, error) {
 		// The daemon is shutting down: a session made now would go
 		// with it, and the user would hear of neither.
 		d.mu.Unlock()
-		return proto.Session{}, errors.New("kerod is shutting down")
+		return proto.Session{}, errors.New("lysd is shutting down")
 	}
 	d.mu.Unlock()
 	if p.Split != "" {
@@ -334,7 +334,7 @@ func (d *Daemon) create(p proto.CreateParams) (proto.Session, error) {
 		d.mu.Unlock()
 		pn.close()
 		d.removeWorktree(wt)
-		return proto.Session{}, errors.New("kerod is shutting down")
+		return proto.Session{}, errors.New("lysd is shutting down")
 	}
 	i := len(d.sessions)
 	if p.After != "" {
@@ -356,7 +356,7 @@ func (d *Daemon) split(p proto.CreateParams) (proto.Session, error) {
 	d.mu.Lock()
 	if d.ending {
 		d.mu.Unlock()
-		return proto.Session{}, errors.New("kerod is shutting down")
+		return proto.Session{}, errors.New("lysd is shutting down")
 	}
 	at := d.findPaneLocked(p.Split)
 	var s *session
@@ -399,7 +399,7 @@ func (d *Daemon) split(p proto.CreateParams) (proto.Session, error) {
 	if d.ending {
 		d.mu.Unlock()
 		pn.close()
-		return proto.Session{}, errors.New("kerod is shutting down")
+		return proto.Session{}, errors.New("lysd is shutting down")
 	}
 	if !slices.Contains(d.sessions, s) {
 		d.mu.Unlock()

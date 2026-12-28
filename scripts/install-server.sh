@@ -273,7 +273,7 @@ main() {
 		manager() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
 	fi
 	# The status line names lysd, or kerod as an older server's does.
-	if [ "$upgrade" = 1 ] && "$lib/lys" daemon status 2>/dev/null | grep -Eq '^(lysd|kerod) [0-9]+ running'; then
+	if [ "$upgrade" = 1 ] && "$lib/lys" daemon status 2>/dev/null | grep -Eq '^(lysd|kerod) ([0-9]+ running|is running, of another version)'; then
 		# Never a restart unasked: it would end the programs of the sessions.
 		echo "The Lys server runs the version of before until it restarts: lys daemon restart (its sessions start again, the programs in them end)."
 	elif [ -f "$unit" ]; then

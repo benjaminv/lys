@@ -70,7 +70,7 @@ or start it with --wait, which exits with the command's status:
 
 ## Hand work to another machine
 
-The user may have added other machines to Lys, each with a kerod of its
+The user may have added other machines to Lys, each with a lysd of its
 own: ` + "`lys ls --all`" + ` lists the sessions here and on every one of them,
 under the name that ` + "`-H`" + ` takes, before the command:
 

@@ -236,7 +236,7 @@ func TestDaemonRunDiagnostics(t *testing.T) {
 		t.Errorf("running daemon has no run marker: %v", err)
 	}
 	out, err := newCommand().CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "kerod is already running") {
+	if err == nil || !strings.Contains(string(out), "lysd is already running") {
 		t.Fatalf("duplicate daemon: %v, %s", err, out)
 	}
 	after, err := os.Stat(marker)

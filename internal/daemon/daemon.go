@@ -179,7 +179,7 @@ func Run(opts Options) error {
 			break
 		}
 		if os.Getenv(takeoverEnv) == "" || time.Now().After(wait) {
-			return errors.New("kerod is already running")
+			return errors.New("lysd is already running")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -809,7 +809,7 @@ func (d *Daemon) serveHello(conn net.Conn, r *bufio.Reader, line []byte, id iden
 	}
 	welcome := proto.Welcome{Version: proto.Version, PID: os.Getpid(), Started: d.started.UnixMilli(), App: build.Version(), Build: build.Daemon, Replaced: build.Replaced()}
 	if hello.Version != proto.Version {
-		welcome.Error = fmt.Sprintf("kerod speaks protocol %d, the client %d", proto.Version, hello.Version)
+		welcome.Error = fmt.Sprintf("lysd speaks protocol %d, the client %d", proto.Version, hello.Version)
 		json.NewEncoder(conn).Encode(welcome)
 		return
 	}

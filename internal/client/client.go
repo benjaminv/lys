@@ -26,18 +26,18 @@ import (
 
 // ErrVersion is returned when the daemon running speaks another protocol,
 // as after kero was updated: it has to be restarted.
-var ErrVersion = errors.New("kerod is of another version")
+var ErrVersion = errors.New("lysd is of another version")
 
 // ErrNotRunning is returned when a dial found no kerod to talk to: its
 // socket is not there, or nothing listens on it. A kerod that answered
 // the dial but cannot be asked — the handshake failed — is a failure to
 // say, and answers differently.
-var ErrNotRunning = errors.New("kerod is not running")
+var ErrNotRunning = errors.New("lysd is not running")
 
 // ErrNotAsked is returned when a socket is there but could not be asked:
 // another user's kerod, or one whose folder the user may not look into.
 // It is not ErrNotRunning: kerod is there.
-var ErrNotAsked = errors.New("kerod cannot be asked")
+var ErrNotAsked = errors.New("lysd cannot be asked")
 
 // Dialer opens connections to a kerod: this machine's, through its socket
 // (Local), or a host's, as streams of a remote connection (remote.Conn).
@@ -61,7 +61,7 @@ func dial(noStart bool) (net.Conn, error) {
 		if errors.Is(err, os.ErrNotExist) || dialRefused(err) {
 			return nil, fmt.Errorf("%w: %w", ErrNotRunning, err)
 		}
-		return nil, fmt.Errorf("connecting to kerod: %w", err)
+		return nil, fmt.Errorf("connecting to lysd: %w", err)
 	}
 	if err := StartDaemon(); err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func StartDaemon() error {
 			return nil
 		}
 		if runtime.GOOS != "windows" {
-			return fmt.Errorf("kerod's service did not start: %w", err)
+			return fmt.Errorf("lysd's service did not start: %w", err)
 		}
 	}
 	exe := Exe
@@ -248,7 +248,7 @@ func (c *Client) read(r *bufio.Reader) {
 	defer func() {
 		c.mu.Lock()
 		for id, ch := range c.pending {
-			ch <- response{err: errors.New("kerod went away")}
+			ch <- response{err: errors.New("lysd went away")}
 			delete(c.pending, id)
 		}
 		c.mu.Unlock()
@@ -323,7 +323,7 @@ func (c *Client) Call(method string, params, out any) error {
 		// The connection ended before the answer came: nobody will
 		// answer a call made after it ended, and a wait for an answer
 		// that never comes is a wait for ever.
-		return errors.New("kerod went away")
+		return errors.New("lysd went away")
 	}
 }
 

@@ -248,7 +248,7 @@ func TestDaemonStatusSaysASocketFailure(t *testing.T) {
 	if !errors.As(err, &es) || int(es) != 4 {
 		t.Fatalf("the exit status is %v, want 4", err)
 	}
-	if strings.Contains(out, "not running") || !strings.Contains(out, "connecting to kerod") {
+	if strings.Contains(out, "not running") || !strings.Contains(out, "connecting to lysd") {
 		t.Errorf("socket failure was not reported: %s", out)
 	}
 }
