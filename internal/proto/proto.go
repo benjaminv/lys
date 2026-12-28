@@ -54,7 +54,11 @@ type Welcome struct {
 	// that leaves it as it was needs no restart. An earlier kerod, or the
 	// server build's, tells none.
 	Build string `json:"build,omitempty"`
-	Error string `json:"error,omitempty"`
+	// Replaced tells that kerod's executable was replaced on disk since it
+	// started (build.Replaced), as by a build from source of the same
+	// version, which the version tells nothing of: a restart runs it.
+	Replaced bool   `json:"replaced,omitempty"`
+	Error    string `json:"error,omitempty"`
 	// Attach only: the size of the snapshot that follows.
 	Cols int `json:"cols,omitempty"`
 	Rows int `json:"rows,omitempty"`

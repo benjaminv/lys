@@ -364,7 +364,7 @@ var keys = []key{
 
 	boolKey("remote-control", "lys do, lys focus and lys browser drive the app", func(s *Settings) *bool { return &s.RemoteControl }),
 	boolKey("tmux-sessions", "run this machine's new sessions in tmux, where they outlive Lys and plain ssh reaches them; the sidebar lists its tmux windows", func(s *Settings) *bool { return &s.TmuxSessions }),
-	{name: "host", doc: "another machine whose sessions the app shows, as name=address: [user@]host or ssh://… over SSH, wsl://distro, http(s)://… for kerod's tailnet listener; add remote-control after it to let its programs drive the app, tmux to run its new sessions in tmux, and color=red, orange, amber, green, teal, blue, purple or pink to mark its sessions; repeat it", list: true,
+	{name: "host", doc: "another machine whose sessions the app shows, as name=address: [user@]host or ssh://… over SSH, wsl://distro, http(s)://… for kerod's tailnet listener; add remote-control after it to let its programs drive the app, tmux to run its new sessions in tmux, on-demand to connect only once you open something on it, and color=red, orange, amber, green, teal, blue, purple or pink to mark its sessions; repeat it", list: true,
 		get: func(s *Settings) []string {
 			var out []string
 			for _, h := range s.Hosts {
@@ -374,6 +374,9 @@ var keys = []key{
 				}
 				if h.Tmux {
 					v += " tmux"
+				}
+				if h.OnDemand {
+					v += " on-demand"
 				}
 				if h.Color != "" {
 					v += " color=" + h.Color

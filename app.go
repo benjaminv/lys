@@ -37,6 +37,7 @@ const (
 	connReady
 	connVersion // kerod of another version runs
 	connFailed
+	connIdle // a host on demand, not connected until the user opens something on it
 )
 
 // prefs are what the app remembers between runs; the sessions themselves
@@ -51,11 +52,14 @@ type prefs struct {
 	TmuxOrder map[string][]string `json:"tmuxOrder,omitempty"`
 	// Forwards: Lys 1.x's port forwards were added once (forwards.go).
 	Forwards bool `json:"forwards,omitempty"`
-	// SSHHosts: the hosts of ~/.ssh/config were added once (sshhosts.go).
-	SSHHosts      bool            `json:"sshHosts,omitempty"`
-	SidebarWidth  float32         `json:"sidebarWidth,omitempty"`
-	SidebarHidden bool            `json:"sidebarHidden,omitempty"`
-	Collapsed     map[string]bool `json:"collapsed,omitempty"`
+	// SSHHosts: the hosts of ~/.ssh/config were added once (sshhosts.go);
+	// SSHHostsOnDemand: those an earlier version added, connecting at each
+	// launch, were checked once, and made on demand unless used.
+	SSHHosts         bool            `json:"sshHosts,omitempty"`
+	SSHHostsOnDemand bool            `json:"sshHostsOnDemand,omitempty"`
+	SidebarWidth     float32         `json:"sidebarWidth,omitempty"`
+	SidebarHidden    bool            `json:"sidebarHidden,omitempty"`
+	Collapsed        map[string]bool `json:"collapsed,omitempty"`
 	// Expanded are the split sessions whose panes the sidebar lists under
 	// their rows, by id.
 	Expanded map[string]bool `json:"expanded,omitempty"`
@@ -144,10 +148,15 @@ type App struct {
 	// The same for tmux windows, by tmuxKey, and those finished unseen.
 	tmuxStatuses map[string]proto.Status
 	tmuxUnread   map[string]bool
-	// The window each footer chip last went to, to go to the next.
-	tmuxJump   map[string]string
-	tmuxReady  map[string]bool    // the hosts connected at the last notifyTmux
-	tmuxNotice func(title string) // for tests: takes the notifications instead
+	tmuxReady    map[string]bool               // the hosts whose first state since connecting came (setState)
+	tmuxNotice   func(title string)            // for tests: takes the notifications instead
+	tmuxShowFn   func(*host, proto.TmuxWindow) // for tests: takes showTmux's windows instead
+	// tmuxGone are the tmux sessions the sidebar kept something of, by
+	// host:session, since when their host lists them no more.
+	tmuxGone map[string]time.Time
+	// sshCheck are the hosts an earlier version imported from
+	// ~/.ssh/config that this launch checks once (sshhosts.go).
+	sshCheck map[string]bool
 	// idleTime tells how long the user has not used the machine's keyboard
 	// or mouse (mygo.Power.IdleTime), 0 when the system does not tell; nil
 	// in tests.
@@ -156,12 +165,14 @@ type App struct {
 	renaming        string
 	renamingProject string
 	renameBuf       string
-	tmuxRenaming    string      // the tmux pane whose window's name is edited
+	tmuxRenaming    string      // the tmuxKey of the window whose name is edited: pane ids repeat across hosts
 	tmuxRenamingSes string      // the host:session whose tmux session's name is edited
 	tmuxFollow      string      // a tmux pane on screen moved to another session: shown there once listed
+	tmuxFollowAt    time.Time   // when, as it expires (tmuxFollowFor)
 	projMove        projectMove // the project dragged in the sidebar
 	tmuxMv          tmuxMove    // the tmux window or session dragged, as this frame finds it
 	tmuxMvShown     tmuxMove    // as the last frame found it, which this one shows
+	tmuxMvSeen      bool        // the row or heading dragged showed this frame
 
 	renameFrames int
 	chrome       chrome // where the sidebar's animation puts things
@@ -404,7 +415,25 @@ func (a *App) setState(h *host, st proto.State) {
 		a.selectSession(a.selected)
 	}
 	a.notify(first)
+	a.tmuxStateCame(h)
+	a.pruneTmuxPrefs(h, time.Now())
+	if hostFirst {
+		a.checkedSSHHost(h, len(st.Sessions) > 0 || len(st.Projects) > 0 || len(st.Tmux) > 0)
+	}
 	a.updateTitle()
+}
+
+// tmuxStateCame records that a connected host's own state came: its tmux
+// windows' changes from now on notify, not those its first state shows,
+// which happened while the app was away.
+func (a *App) tmuxStateCame(h *host) {
+	if h.remote() && h.conn != connReady {
+		return
+	}
+	if a.tmuxReady == nil {
+		a.tmuxReady = map[string]bool{}
+	}
+	a.tmuxReady[h.name] = true
 }
 
 // showNotification shows a notification about a session, which a click
@@ -1314,6 +1343,7 @@ func (a *App) newSession(projectID string) {
 // the one of the session shown there, else the first.
 func (a *App) newSessionOn(h *host, projectID string) {
 	if h.cl == nil {
+		a.useHost(h, func() { a.newSessionOn(h, projectID) })
 		return
 	}
 	p := proto.CreateParams{Project: projectID}
@@ -1513,7 +1543,8 @@ func (a *App) closeSession(id string, ask bool) {
 		a.askCloseWorktree(id)
 		return
 	}
-	if ask && a.set.ConfirmClose && busy(s) {
+	// A view of a tmux window ends tmux's client, not what runs in tmux.
+	if ask && a.set.ConfirmClose && busy(s) && !a.tmuxHidden(a.hostOf(id), s) {
 		name := s.DisplayName(a.set.SessionName)
 		a.confirm = &confirmation{
 			open:    true,
@@ -1535,19 +1566,20 @@ func (a *App) endSession(id string, p proto.CloseParams) {
 		return
 	}
 	h := a.hostOf(id)
+	// The next row takes its place, else the one before: a session, or a
+	// tmux window, as when the session was the view of one.
+	var next *sideItem
 	if id == a.selected {
-		// The next session takes its place, else the one before.
-		ids := a.visibleOrder()
-		i := slices.Index(ids, id)
-		next := ""
-		if i >= 0 && i+1 < len(ids) {
-			next = ids[i+1]
+		items := a.sideItems(true)
+		if i := a.sideIndex(items); i >= 0 && i+1 < len(items) {
+			next = &items[i+1]
 		} else if i > 0 {
-			next = ids[i-1]
+			next = &items[i-1]
 		}
-		a.selected = next
-		if next != "" {
-			a.selectSession(next)
+		a.selected = ""
+		if next != nil && next.id != "" {
+			a.selected = next.id
+			a.selectSession(next.id)
 		}
 	}
 	for _, p := range s.Panes {
@@ -1555,6 +1587,10 @@ func (a *App) endSession(id string, p proto.CloseParams) {
 	}
 	a.st.Sessions = slices.DeleteFunc(a.st.Sessions, func(x proto.Session) bool { return x.ID == id })
 	a.callOn(h, "close", p, nil)
+	// Shown once the session is gone, so that no view of it shows it.
+	if next != nil && next.id == "" {
+		a.showTmux(next.h, next.w)
+	}
 }
 
 // closeAllSessions closes every session of a group, leaving its
@@ -1624,42 +1660,6 @@ func (a *App) moveSession(id, project string) {
 	a.call(id, "move", proto.MoveParams{ID: id, Project: project, Index: -1}, nil)
 }
 
-func (a *App) selectOffset(d int) {
-	ids := a.visibleOrder()
-	if len(ids) == 0 {
-		return
-	}
-	i := slices.Index(ids, a.selected)
-	if i < 0 {
-		i = 0
-	} else {
-		i = (i + d + len(ids)) % len(ids)
-	}
-	a.selectSession(ids[i])
-}
-
-// jumpTo goes to the next session that want takes, after the one shown,
-// in the sidebar's order, opening its project, and reports whether there
-// was one.
-func (a *App) jumpTo(want func(*proto.Session) bool) bool {
-	var ids []string
-	for _, g := range a.groups() {
-		for _, s := range g.sessions {
-			ids = append(ids, s.ID)
-		}
-	}
-	i := slices.Index(ids, a.selected)
-	for k := 1; k <= len(ids); k++ {
-		id := ids[(i+k+len(ids))%len(ids)]
-		if s := a.session(id); s != nil && id != a.selected && want(s) {
-			delete(a.prefs.Collapsed, a.groupKey(s))
-			a.selectSession(id)
-			return true
-		}
-	}
-	return false
-}
-
 // groupKey is what the collapse of the group the session is in is
 // remembered by: its project's id, and for a remote host's sessions of no
 // project, its host's.
@@ -1677,10 +1677,8 @@ func (a *App) groupKey(s *proto.Session) string {
 // jumpToAttention goes to the next session that needs the user, after the
 // one shown, else to the next with something unseen.
 func (a *App) jumpToAttention() {
-	if a.jumpTo(func(s *proto.Session) bool { return s.Status == proto.Waiting }) ||
-		a.jumpToTmux("waiting", tmuxWaiting) ||
-		a.jumpTo(func(s *proto.Session) bool { return s.Unread }) ||
-		a.jumpToTmux("unread", func(_ proto.TmuxWindow, unread bool) bool { return unread }) {
+	if a.jumpTo(footerWaiting, tmuxWaiting) ||
+		a.jumpTo(func(s *proto.Session) bool { return s.Unread }, func(_ proto.TmuxWindow, unread bool) bool { return unread }) {
 		return
 	}
 	a.toast(locales.ToastNothingNeedsYou())

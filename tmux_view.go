@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"kero/internal/actions"
 	"kero/internal/proto"
 	"kero/locales"
 
@@ -20,6 +22,11 @@ import (
 // The sessions the user hid fold under a line of their count.
 func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 	shown := a.tmuxShown(h)
+	// A window its host never lists in its new session, as one closed
+	// meanwhile, is not followed later, when another click showed another.
+	if a.tmuxFollow != "" && time.Since(a.tmuxFollowAt) > tmuxFollowFor {
+		a.tmuxFollow = ""
+	}
 	if f, ok := strings.CutPrefix(a.tmuxFollow, h.name+"\x00"); ok {
 		pane, to, _ := strings.Cut(f, "\x00")
 		for _, w := range h.tmux {
@@ -34,11 +41,13 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		}
 	}
 	var hidden [][]proto.TmuxWindow
-	for _, g := range a.tmuxGroupsOf(h) {
+	groups := a.tmuxGroupsOf(h)
+	many := len(groups) > 1
+	for _, g := range groups {
 		if a.prefs.TmuxHidden[h.name+":"+g[0].Session] {
 			hidden = append(hidden, g)
 		} else {
-			a.tmuxGroup(c, pal, h, g, shown, *gi)
+			a.tmuxGroup(c, pal, h, g, shown, many, *gi, n)
 			*gi++
 		}
 	}
@@ -51,21 +60,35 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 	if pal.dark {
 		inset++
 	}
-	line := ui.Row(c.Key("hidden-"+h.name)).Height(24).Margin(14, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
+	line := ui.Row(c.Key("hidden-"+h.name)).Height(24).Margin(14, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6).
+		Label(locales.SidebarHiddenTmux(len(hidden)))
 	if line.Clicked() {
 		a.toggleProject(key)
+	}
+	needs := 0
+	for _, g := range hidden {
+		for _, w := range g {
+			if w.Status == proto.Waiting {
+				needs++
+			}
+		}
 	}
 	line.Children(func() {
 		ui.Text(c, locales.SidebarHiddenTmux(len(hidden))).FontSize(12).TextColor(pal.textFaint).SingleLine()
 		chev := ui.Icon(c, chevronIcon).Size(10, 10).TextColor(pal.textFaint)
 		chev.Rotate(chev.AnimateTo("turn", 90*b2f(open), ui.Snappy))
+		// Folded, as a session's heading does.
+		if !open && needs > 0 {
+			ui.Spacer(c)
+			ui.Text(c, locales.SidebarNeedsYou(needs)).FontSize(12).FontWeight(500).TextColor(pal.attention).SingleLine()
+		}
 	})
 	*gi++
 	if !open {
 		return
 	}
 	for _, ws := range hidden {
-		a.tmuxGroup(c, pal, h, ws, shown, *gi)
+		a.tmuxGroup(c, pal, h, ws, shown, many, *gi, n)
 		*gi++
 	}
 }
@@ -96,7 +119,8 @@ func (a *App) tmuxShown(h *host) string {
 	return ""
 }
 
-func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, gi int) {
+// many tells that the host has other sessions, to drag this one among.
+func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, many bool, gi int, n *int) {
 	session := ws[0].Session
 	key := "tmux:" + h.name + ":" + session
 	top := float32(18)
@@ -122,14 +146,14 @@ func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWin
 	moving := a.tmuxMv.host == h && a.tmuxMv.session == session
 	grp.Opacity(grp.Animate("moving", 1-0.6*b2f(moving), 120*time.Millisecond))
 	grp.Children(func() {
-		a.tmuxGroupBody(c, pal, h, ws, shown, top, inset, key)
+		a.tmuxGroupBody(c, pal, h, ws, shown, many, top, inset, key, n)
 		if m := a.tmuxMvShown; m.host == h && m.session != "" && m.target == session {
 			tmuxLine(c, pal, m.before)
 		}
 	})
 }
 
-func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, top, inset float32, key string) {
+func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, many bool, top, inset float32, key string, n *int) {
 	session := ws[0].Session
 	collapsed := a.prefs.Collapsed[key]
 	hdr := ui.Row(c.Key("tmux-"+key)).Height(28).Margin(top, 0, 3, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
@@ -138,14 +162,18 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 	renaming := a.tmuxRenamingSes == sesKey
 	// Dragged, the heading takes its session to another place among the
 	// host's; a window dragged onto it goes to the session's end.
-	if !renaming && len(a.tmuxGroupsOf(h)) > 1 {
+	if a.tmuxMv.host == h && a.tmuxMv.session == session {
+		a.tmuxMvSeen = true
+	}
+	if !renaming && many {
 		hdr.Drag(tmuxSesDrag{h, session})
 		if hdr.Dragging() {
 			a.tmuxMv.host, a.tmuxMv.session, a.tmuxMv.pane = h, session, ""
+			a.tmuxMvSeen = true
 			floating(hdr.Background(pal.popover), pal)
 		} else if a.tmuxMv.host == h && a.tmuxMv.session == session {
 			a.defer_(func() {
-				if a.tmuxMv.session == session {
+				if a.tmuxMv.host == h && a.tmuxMv.session == session {
 					a.tmuxMv = tmuxMove{}
 				}
 			})
@@ -191,35 +219,13 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 				action:  locales.TmuxKillSession(),
 				destroy: true,
 				run: func() {
-					// The sessions that showed its windows end with it,
-					// not as shells left in a project.
-					panes := map[string]bool{}
-					for _, w := range ws {
-						panes[w.Pane] = true
-					}
-					var viewers []string
-					for i := range a.st.Sessions {
-						s := &a.st.Sessions[i]
-						if a.hostOf(s.ID) != h || !tmuxViewer(s) {
-							continue
-						}
-						for _, p := range s.Panes {
-							if panes[p.Tmux] {
-								viewers = append(viewers, s.ID)
-								break
-							}
-						}
-					}
+					viewers := a.tmuxViewers(h, ws)
 					a.callOn(h, "tmux.session", proto.TmuxSessionParams{Session: session, Action: "kill"}, func(err error) {
 						if err != nil {
 							a.toast(err.Error())
 							return
 						}
-						a.hideTmux(h, session, false)
-						a.dropTmuxOrder(h, session)
-						for _, id := range viewers {
-							a.endSession(id, proto.CloseParams{ID: id})
-						}
+						a.tmuxSessionKilled(h, session, viewers)
 					})
 				},
 			}
@@ -233,7 +239,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 	}
 	hdr.Children(func() {
 		if renaming {
-			in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).AutoFocus()
+			in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).AutoFocus().Label(locales.TmuxRenameSession())
 			switch {
 			case in.Shortcut(0, ui.KeyEscape):
 				a.tmuxRenamingSes = ""
@@ -247,11 +253,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 							return
 						}
 						// As kerod named it.
-						a.renameTmuxOrder(h, session, tmuxSafeName(nm))
-						if hiddenNow {
-							a.hideTmux(h, session, false)
-							a.hideTmux(h, tmuxSafeName(nm), true)
-						}
+						a.renameTmuxSession(h, session, tmuxSafeName(nm))
 					})
 				}
 				a.focusTerminal()
@@ -276,11 +278,46 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 		return
 	}
 	for _, w := range ws {
-		a.tmuxRow(c, pal, h, w, w.Pane == shown)
+		a.tmuxRow(c, pal, h, w, w.Pane == shown, n)
 	}
 }
 
-func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, selected bool) {
+// tmuxViewers are the sessions of the host that show one of the windows.
+func (a *App) tmuxViewers(h *host, ws []proto.TmuxWindow) []string {
+	panes := map[string]bool{}
+	for _, w := range ws {
+		panes[w.Pane] = true
+	}
+	var viewers []string
+	for i := range a.st.Sessions {
+		s := &a.st.Sessions[i]
+		if a.hostOf(s.ID) != h || !tmuxViewer(s) {
+			continue
+		}
+		for _, p := range s.Panes {
+			if panes[p.Tmux] {
+				viewers = append(viewers, s.ID)
+				break
+			}
+		}
+	}
+	return viewers
+}
+
+// tmuxSessionKilled follows a tmux session killed in Lys: what the
+// sidebar kept of it is forgotten, and the sessions that showed its
+// windows end with it, not as shells left in a project.
+func (a *App) tmuxSessionKilled(h *host, session string, viewers []string) {
+	a.forgetTmuxSession(h.name, session)
+	for _, id := range viewers {
+		a.endSession(id, proto.CloseParams{ID: id})
+	}
+}
+
+func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, selected bool, n *int) {
+	// Numbered as sessions are, for ⌘1–9 (sideItems).
+	*n++
+	index := *n
 	detailed := a.set.SidebarRows != "compact"
 	height := float32(rowH)
 	if detailed {
@@ -303,18 +340,22 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 	if h.remote() && h.conn != connReady {
 		row.Opacity(0.55)
 	}
-	renaming := a.tmuxRenaming == w.Pane
+	renaming := a.tmuxRenaming == tmuxKey(h, w)
+	if a.tmuxMv.host == h && a.tmuxMv.pane == w.Pane {
+		a.tmuxMvSeen = true
+	}
 	// Dragged, the row takes its window before or after another; the row
 	// it is over shows where by a line.
 	if !renaming {
 		row.Drag(tmuxWinDrag{h, w.Pane, w.Session})
 		if row.Dragging() {
 			a.tmuxMv.host, a.tmuxMv.pane, a.tmuxMv.session = h, w.Pane, ""
+			a.tmuxMvSeen = true
 			floating(row.Background(pal.popover), pal)
 		} else if a.tmuxMv.host == h && a.tmuxMv.pane == w.Pane {
 			pane := w.Pane
 			a.defer_(func() {
-				if a.tmuxMv.pane == pane {
+				if a.tmuxMv.host == h && a.tmuxMv.pane == pane {
 					a.tmuxMv = tmuxMove{}
 				}
 			})
@@ -333,11 +374,11 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		a.showTmux(h, w)
 	}
 	if row.DoubleClicked() {
-		a.tmuxRenaming, a.renameBuf, a.renameFrames = w.Pane, tmuxName(w), 0
+		a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
 	}
 	row.ContextMenu(func(m *ui.Menu) {
 		if m.Item(locales.SessionRename()).Chosen() {
-			a.tmuxRenaming, a.renameBuf, a.renameFrames = w.Pane, tmuxName(w), 0
+			a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
 		}
 		if m.Item(locales.TmuxNewWindow()).Chosen() {
 			a.newTmuxWindowIn(h, w)
@@ -403,7 +444,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		ui.Icon(c, programIcon(&pane)).Size(size, size).TextColor(programColor(pal, &pane)).Shrink(0)
 		name := func() {
 			if renaming {
-				in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(13.5).AutoFocus()
+				in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(13.5).AutoFocus().Label(locales.TmuxRenameWindow())
 				switch {
 				case in.Shortcut(0, ui.KeyEscape):
 					a.tmuxRenaming = ""
@@ -420,6 +461,10 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 			ui.Text(c, tmuxName(w)).FontSize(13.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(pal.text)
 		}
 		status := func() {
+			if c.Modifiers() == ui.Cmd && index <= 9 {
+				ui.Text(c, actions.Glyphs(fmt.Sprintf("CmdOrCtrl+%d", index))).FontSize(12).TextColor(pal.textMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+				return
+			}
 			ui.Box(c.Key("trailing")).Size(20, 20).Shrink(0).Center().Children(func() {
 				if w.Status != "" {
 					statusIcon(c, pal, w.Status, a.tmuxUnread[tmuxKey(h, w)], 15)
@@ -447,6 +492,10 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 // one if it shows the host's tmux, else one a click started, else a new
 // one (kerod's tmux.show).
 func (a *App) showTmux(h *host, w proto.TmuxWindow) {
+	if a.tmuxShowFn != nil {
+		a.tmuxShowFn(h, w)
+		return
+	}
 	cl := h.cl
 	if h.remote() && h.conn != connReady {
 		a.toast(locales.ToastTmuxHostOffline(h.label()))
@@ -481,28 +530,40 @@ func (a *App) showTmux(h *host, w proto.TmuxWindow) {
 	go func() {
 		var s proto.Session
 		err := cl.Call("tmux.show", p, &s)
-		a.update(func() {
-			h.tmuxShowing = false
-			next := h.tmuxNext
-			h.tmuxNext = nil
-			if err != nil {
-				a.toast(err.Error())
-				return
-			}
-			a.addPending(h, s)
-			a.selectSession(s.ID)
-			// Where the window is now: it may have moved, or gone.
-			if next != nil && next.Pane != w.Pane {
-				for _, now := range h.tmux {
-					if now.Pane == next.Pane {
-						a.showTmux(h, now)
-						break
-					}
-				}
-			}
-		})
+		a.update(func() { a.tmuxShowDone(h, gen, w, s, err) })
 	}()
 }
+
+// tmuxShowDone takes kerod's answer to tmux.show of w, sent on the
+// connection gen, and shows the window clicked meanwhile.
+func (a *App) tmuxShowDone(h *host, gen int, w proto.TmuxWindow, s proto.Session, err error) {
+	// An old connection's answer: the window clicked since is the new
+	// connection's to show, and the session it tells of may be gone.
+	if h.gen != gen {
+		return
+	}
+	h.tmuxShowing = false
+	next := h.tmuxNext
+	h.tmuxNext = nil
+	if err != nil {
+		a.toast(err.Error())
+		return
+	}
+	a.addPending(h, s)
+	a.selectSession(s.ID)
+	// Where the window is now: it may have moved, or gone.
+	if next != nil && next.Pane != w.Pane {
+		for _, now := range h.tmux {
+			if now.Pane == next.Pane {
+				a.showTmux(h, now)
+				break
+			}
+		}
+	}
+}
+
+// tmuxFollowFor is how long a window moved is followed to its new session.
+const tmuxFollowFor = 10 * time.Second
 
 // tmuxSlow is how long a host may take to show a window before the user
 // hears it is not answering.
@@ -537,9 +598,10 @@ func (a *App) tmuxMode(h *host) bool {
 // windows, which the sidebar's tmux groups list: it stays out of the
 // projects, whether or not the host is in tmux mode. One that tmux
 // no longer runs in, as when the window it showed is gone, stays in
-// view, to be closed.
+// view, to be closed. Its panes tell, not the host's list, which a
+// list that failed leaves empty.
 func (a *App) tmuxHidden(h *host, s *proto.Session) bool {
-	if len(h.tmux) == 0 || !tmuxViewer(s) {
+	if !tmuxViewer(s) {
 		return false
 	}
 	for _, p := range s.Panes {

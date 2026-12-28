@@ -327,6 +327,12 @@ func (a *App) sidebar(c *ui.Context, pal *palette, bar ui.TitleBar) {
 		// this frame's groups find it again.
 		at := a.projMove.at
 		a.projMove.at = -1
+		// A drag whose row went, as a window closed or a session folded
+		// meanwhile, ends: nothing else would end it.
+		if a.tmuxMv != (tmuxMove{}) && !a.tmuxMvSeen {
+			a.tmuxMv = tmuxMove{}
+		}
+		a.tmuxMvSeen = false
 		a.tmuxMvShown = a.tmuxMv
 		a.tmuxMv.target = ""
 		// Each machine under its heading, once there are others than this
@@ -338,7 +344,8 @@ func (a *App) sidebar(c *ui.Context, pal *palette, bar ui.TitleBar) {
 				continue
 			}
 			// A host with nothing to show and nothing to ask shows nowhere.
-			if h.remote() && len(a.hostGroups(h)) == 0 && len(h.tmux) == 0 && !a.hostNeedsRow(h) {
+			gs := a.hostGroups(h)
+			if h.remote() && len(gs) == 0 && len(h.tmux) == 0 && !a.hostNeedsRow(h) {
 				continue
 			}
 			if headed {
@@ -356,7 +363,7 @@ func (a *App) sidebar(c *ui.Context, pal *palette, bar ui.TitleBar) {
 					continue
 				}
 			}
-			a.projectGroups(c, pal, h, &gi, at, &n)
+			a.projectGroups(c, pal, h, gs, &gi, at, &n)
 			if !h.remote() && len(a.st.Sessions) == 0 && h.conn == connReady && !headed {
 				ui.Text(c, locales.SidebarNoSessions()).FontSize(12.5).TextColor(pal.textFaint).Padding(8, 10)
 			}
@@ -372,9 +379,9 @@ func (a *App) sidebar(c *ui.Context, pal *palette, bar ui.TitleBar) {
 
 // projectGroups shows a host's projects: those with sessions, then the
 // empty ones folded under a line of their count, which a click unfolds.
-func (a *App) projectGroups(c *ui.Context, pal *palette, h *host, gi *int, at int, n *int) {
+func (a *App) projectGroups(c *ui.Context, pal *palette, h *host, gs []group, gi *int, at int, n *int) {
 	var empty []group
-	for _, g := range a.hostGroups(h) {
+	for _, g := range gs {
 		if len(g.sessions) == 0 && g.project.ID != "" && a.renamingProject != g.project.ID {
 			empty = append(empty, g)
 			continue
@@ -395,7 +402,8 @@ func (a *App) projectGroups(c *ui.Context, pal *palette, h *host, gi *int, at in
 	if pal.dark {
 		inset++
 	}
-	line := ui.Row(c.Key("empty-"+h.name)).Height(24).Margin(top, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
+	line := ui.Row(c.Key("empty-"+h.name)).Height(24).Margin(top, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6).
+		Label(locales.SidebarEmptyProjects(len(empty)))
 	if line.Clicked() {
 		a.toggleProject(key)
 	}
@@ -897,9 +905,10 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 			if a.daemonStale() {
 				a.restartChip(c, pal)
 			}
-			a.footerChip(c, pal, proto.Waiting, false, footerWaiting, tmuxWaiting, pal.attention, locales.FooterNeedsYou, a.tip(locales.FooterGoToIt(), "session.attention"), a.jumpToAttention)
-			a.footerChip(c, pal, proto.Working, false, footerWorking, tmuxWorking, pal.textMuted, locales.FooterWorking, locales.FooterGoToIt(), nil)
-			a.footerChip(c, pal, proto.Idle, true, footerDone, tmuxDone, pal.textMuted, locales.FooterDone, locales.FooterGoToIt(), nil)
+			waiting, working, done := a.footerCounts()
+			a.footerChip(c, pal, proto.Waiting, false, waiting, footerWaiting, tmuxWaiting, pal.attention, locales.FooterNeedsYou, a.tip(locales.FooterGoToIt(), "session.attention"), a.jumpToAttention)
+			a.footerChip(c, pal, proto.Working, false, working, footerWorking, tmuxWorking, pal.textMuted, locales.FooterWorking, locales.FooterGoToIt(), nil)
+			a.footerChip(c, pal, proto.Idle, true, done, footerDone, tmuxDone, pal.textMuted, locales.FooterDone, locales.FooterGoToIt(), nil)
 		case connConnecting:
 			a.footerNote(c, pal, pal.textFaint, locales.StatusConnecting())
 		default:
@@ -912,8 +921,7 @@ func (a *App) sidebarFooter(c *ui.Context, pal *palette) {
 // icon and the count, in fg; a click goes to the next of them, by jump,
 // or else after the one shown. one and many word its label and tooltip,
 // as "%d session needs you". It shows nothing while none is.
-func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bool, is func(*proto.Session) bool, tmux func(proto.TmuxWindow, bool) bool, fg ui.Color, say func(int) string, hint string, jump func()) {
-	n := a.footerCount(is, tmux)
+func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bool, n int, is func(*proto.Session) bool, tmux func(proto.TmuxWindow, bool) bool, fg ui.Color, say func(int) string, hint string, jump func()) {
 	if n == 0 {
 		return
 	}
@@ -930,9 +938,7 @@ func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bo
 	if b.Clicked() {
 		if jump == nil {
 			jump = func() {
-				if !a.jumpTo(is) {
-					a.jumpToTmux(string(st), tmux)
-				}
+				a.jumpTo(is, tmux)
 			}
 		}
 		jump()
@@ -949,22 +955,47 @@ func tmuxDone(w proto.TmuxWindow, unread bool) bool {
 	return w.Status == proto.Idle && unread
 }
 
-// footerCount is how many sessions is takes and tmux windows tmux takes,
-// as the Dock's badge counts them: of the hosts the app reaches, and not
-// the sessions that only show a tmux window, which the window counts for.
-func (a *App) footerCount(is func(*proto.Session) bool, tmux func(proto.TmuxWindow, bool) bool) int {
-	n := 0
+// footerCounts is how many sessions and tmux windows each footer chip
+// takes (footerWaiting and tmuxWaiting, and so on), counted at once each
+// frame, as the Dock's badge counts them: of the hosts the app reaches,
+// and not the sessions that only show a tmux window, which the window
+// counts for, nor the windows the user's own sessions show.
+func (a *App) footerCounts() (waiting, working, done int) {
 	for i := range a.st.Sessions {
 		s := &a.st.Sessions[i]
 		if h := a.hostOf(s.ID); h.remote() && h.conn != connReady || a.tmuxHidden(h, s) {
 			continue
 		}
-		if is(s) {
-			n++
+		switch {
+		case footerWaiting(s):
+			waiting++
+		case footerWorking(s):
+			working++
+		case footerDone(s):
+			done++
 		}
 	}
-	a.tmuxEach(tmux, func(*host, proto.TmuxWindow) { n++ })
-	return n
+	for _, h := range a.hosts {
+		if h.remote() && h.conn != connReady || len(h.tmux) == 0 {
+			continue
+		}
+		inSessions := a.tmuxInSessions(h)
+		for _, w := range h.tmux {
+			if w.Status == "" || inSessions[w.Pane] {
+				continue
+			}
+			unread := a.tmuxUnread[tmuxKey(h, w)]
+			switch {
+			case tmuxWaiting(w, unread):
+				waiting++
+			case tmuxWorking(w, unread):
+				working++
+			case tmuxDone(w, unread):
+				done++
+			}
+		}
+	}
+	return waiting, working, done
 }
 
 // restartChip offers to restart kerod into this version of Kero, while it

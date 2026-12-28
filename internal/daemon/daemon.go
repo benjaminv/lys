@@ -136,6 +136,8 @@ func (d *Daemon) shutdownOnSignal(s os.Signal) {
 // (Options.Serve) or listens on the network, has had no session and no
 // client for a while.
 func Run(opts Options) error {
+	// What this kerod runs, before an install replaces it on disk.
+	build.Started()
 	dir := proto.Dir()
 	if err := os.MkdirAll(filepath.Join(dir, "sessions"), 0o700); err != nil {
 		return err
@@ -805,7 +807,7 @@ func (d *Daemon) serveHello(conn net.Conn, r *bufio.Reader, line []byte, id iden
 			id.peer = localPeer(conn)
 		}
 	}
-	welcome := proto.Welcome{Version: proto.Version, PID: os.Getpid(), Started: d.started.UnixMilli(), App: build.Version(), Build: build.Daemon}
+	welcome := proto.Welcome{Version: proto.Version, PID: os.Getpid(), Started: d.started.UnixMilli(), App: build.Version(), Build: build.Daemon, Replaced: build.Replaced()}
 	if hello.Version != proto.Version {
 		welcome.Error = fmt.Sprintf("kerod speaks protocol %d, the client %d", proto.Version, hello.Version)
 		json.NewEncoder(conn).Encode(welcome)

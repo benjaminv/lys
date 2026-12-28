@@ -74,3 +74,14 @@ func TestParseHostTmux(t *testing.T) {
 		t.Errorf("ParseHost = %+v, %v", h, err)
 	}
 }
+
+// A host of ~/.ssh/config is written back on demand, as read.
+func TestParseHostOnDemand(t *testing.T) {
+	s, probs := parse("host = oracle=oracle on-demand\n")
+	if len(probs) > 0 || len(s.Hosts) != 1 || !s.Hosts[0].OnDemand {
+		t.Fatalf("hosts %+v, problems %q", s.Hosts, probs)
+	}
+	if out := format(s, ""); !strings.Contains(out, "host = oracle=oracle on-demand\n") {
+		t.Errorf("formatted:\n%s", out)
+	}
+}

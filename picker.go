@@ -40,7 +40,9 @@ type pickerItem struct {
 // in one.
 func (a *App) openProjectOn(h *host) {
 	if h.cl == nil {
-		a.toast(locales.HostNotConnected(h.name))
+		if !a.useHost(h, func() { a.openProjectOn(h) }) {
+			a.toast(locales.HostNotConnected(h.name))
+		}
 		return
 	}
 	gen := a.picker.gen

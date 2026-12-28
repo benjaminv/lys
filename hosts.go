@@ -45,6 +45,7 @@ type host struct {
 	errKind     error  // remote.ErrNotInstalled, remote.ErrAuth, else nil
 	daemonApp   string // the version of Kero kerod runs
 	daemonFP    string // what its code is made of (proto.Welcome.Build)
+	replaced    bool   // its executable was replaced since it started (proto.Welcome.Replaced)
 	info        proto.HostInfo
 	retries     int
 	gen         int    // connection attempts: the results of one another followed are dropped
@@ -63,6 +64,9 @@ type host struct {
 	// busy is what the app does on the host for the user: install, update
 	// or restart.
 	busy string
+	// whenReady is what the user opened on a host on demand, done once a
+	// connection it started is made.
+	whenReady func()
 	// tmux is the host's tmux windows, as its kerod last told.
 	tmux []proto.TmuxWindow
 	// forwards is how the host's port forwards stand, as its kerod said.
@@ -156,10 +160,20 @@ func (h *host) stale() bool {
 	}
 	if h.remote() {
 		// Older than the bridge that answered, which a later update of the
-		// host leaves behind it, never ahead of it.
-		return h.info.Kero != "" && update.Compare(h.daemonApp, h.info.Kero) < 0
+		// host leaves behind it, never ahead of it; or replaced since, as
+		// by a build from source of the same version.
+		if h.info.Kero != "" && update.Compare(h.daemonApp, h.info.Kero) < 0 {
+			return true
+		}
+		return h.rebuilt()
 	}
 	return kerodStale(h.daemonApp, h.daemonFP)
+}
+
+// rebuilt reports whether a remote host's kerod said its executable was
+// replaced since it started, by a build its version tells nothing of.
+func (h *host) rebuilt() bool {
+	return h.remote() && h.replaced
 }
 
 // kero is the version of Kero on a remote host: kerod's, else the one
@@ -246,6 +260,9 @@ func (a *App) syncHosts() {
 		}
 		if h == nil {
 			h = &host{name: cfg.Name, cfg: cfg, addr: addr, conn: connConnecting}
+			if cfg.OnDemand {
+				h.conn = connIdle
+			}
 			if err != nil {
 				h.conn, h.err = connFailed, err.Error()
 			}
@@ -256,6 +273,9 @@ func (a *App) syncHosts() {
 	for _, h := range a.hosts[1:] {
 		if !slices.Contains(keep, h) {
 			a.closeHost(h)
+			if a.sshCheck[h.name] {
+				a.checkedSSHHost(h, true)
+			}
 		}
 	}
 	added := []*host{}
@@ -268,7 +288,7 @@ func (a *App) syncHosts() {
 	// The sessions shown follow the hosts' order.
 	a.mergeState(a.local(), proto.State{Projects: a.projectsOf(a.local()), Sessions: a.sessionsOf(a.local())})
 	for _, h := range added {
-		if h.err == "" {
+		if h.err == "" && h.conn != connIdle {
 			a.connectHost(h)
 		}
 	}
@@ -292,6 +312,7 @@ func (a *App) closeHost(h *host) {
 	}
 	a.mergeState(h, proto.State{})
 	h.loaded = false
+	delete(a.tmuxReady, h.name)
 	// Its browser panes' pages, which this machine shows, go with it.
 	for id := range a.webs {
 		if a.sessionOfPane(id) == nil {
@@ -394,6 +415,12 @@ func (a *App) connected(h *host, gen int, rc *remote.Conn, cl *client.Client, er
 			}
 		}
 		h.retries++
+		h.whenReady = nil
+		if a.sshCheck[h.name] {
+			// Checked once, it failed: on demand from now on.
+			a.checkedSSHHost(h, false)
+			return
+		}
 		a.retryLater(h)
 		// The session shown last may be of this host, which failed.
 		if !h.loaded {
@@ -404,7 +431,7 @@ func (a *App) connected(h *host, gen int, rc *remote.Conn, cl *client.Client, er
 	h.newConnection()
 	h.cl, h.conn, h.err, h.errKind, h.retries = cl, connReady, "", nil, 0
 	h.kerod = kerodID(h, cl)
-	h.daemonApp, h.daemonFP = cl.Welcome.App, cl.Welcome.Build
+	h.daemonApp, h.daemonFP, h.replaced = cl.Welcome.App, cl.Welcome.Build, cl.Welcome.Replaced
 	if !h.remote() {
 		relaunchForKerod(h.daemonApp)
 	}
@@ -412,6 +439,14 @@ func (a *App) connected(h *host, gen int, rc *remote.Conn, cl *client.Client, er
 	cl.Go("subscribe", nil, nil)
 	h.viewSent = nil
 	a.reportView()
+	// Used: it connects at launch from now on.
+	if h.cfg.OnDemand {
+		a.setOnDemand(h, false)
+	}
+	if f := h.whenReady; f != nil {
+		h.whenReady = nil
+		f()
+	}
 	go func() {
 		<-cl.Done()
 		a.update(func() { a.disconnected(h, cl) })
@@ -426,6 +461,9 @@ func (a *App) retryLater(h *host) {
 	gen := h.gen
 	var wait time.Duration
 	switch {
+	case h.cfg.OnDemand:
+		// Never on its own: the user tries again, by opening something.
+		return
 	case !h.remote():
 		if h.retries >= 4 {
 			return
@@ -461,6 +499,21 @@ func (a *App) lost(h *host, rc *remote.Conn) {
 	}
 }
 
+// useHost connects to a host on demand that the user opens something on,
+// as a new session or a project, unless it connects already, and does
+// then once connected. It reports whether it connects.
+func (a *App) useHost(h *host, then func()) bool {
+	if !h.remote() || !h.cfg.OnDemand || h.cl != nil {
+		return false
+	}
+	h.whenReady = then
+	if !h.dialing {
+		a.reconnectHost(h)
+	}
+	a.toast(locales.HostConnectingTo(h.name))
+	return true
+}
+
 // reconnect connects to a host again, unless it is.
 func (a *App) reconnect(h *host) {
 	if slices.Contains(a.hosts, h) && h.cl == nil && h.busy == "" && !h.dialing {
@@ -477,6 +530,7 @@ func (a *App) disconnected(h *host, cl *client.Client) {
 	}
 	h.cl = nil
 	h.conn = connConnecting
+	delete(a.tmuxReady, h.name)
 	a.dropTerms(h)
 	// What changed while the app was away tells nothing new.
 	for _, s := range a.sessionsOf(h) {

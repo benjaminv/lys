@@ -7,6 +7,7 @@ import (
 
 	"kero/internal/proto"
 	"kero/internal/settings"
+	"kero/locales"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -281,8 +282,191 @@ func TestTmuxStartingViewHidden(t *testing.T) {
 	if !a.tmuxHidden(h, &s) {
 		t.Error("a starting view is listed")
 	}
+	// A list that failed, empty, leaves a view that runs hidden.
+	ws := h.tmux
+	h.tmux = nil
+	run := proto.Session{ID: "r", Panes: []proto.Pane{{ID: "rp", Command: cmd, Tmux: "%1", Process: "tmux", Status: proto.Working}}}
+	if !a.tmuxHidden(h, &run) {
+		t.Error("an empty list shows a running view")
+	}
+	h.tmux = ws
 	s.Panes[0].Status = proto.Exited
 	if a.tmuxHidden(h, &s) {
 		t.Error("an ended view is hidden")
+	}
+}
+
+// Pane ids repeat across hosts: renaming one host's %1 opens the field on
+// that row alone, and leaves the other host's %1 as it was.
+func TestTmuxRenameTwoHosts(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	box := withHost(t, a, "box")
+	box.tmux = []proto.TmuxWindow{{Session: "ops", Index: 1, Name: "deploy", Pane: "%1", Dir: "/srv"}}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	api, ok := tt.Find("api")
+	if !ok {
+		t.Fatalf("%q", tt.Texts())
+	}
+	tt.ClickAt(api.X+2, api.Y+api.H/2)
+	tt.ClickAt(api.X+2, api.Y+api.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("deploy") {
+		t.Fatalf("box's %%1 opened the rename field too: %q", tt.Texts())
+	}
+	if a.tmuxRenaming != tmuxKey(h, h.tmux[0]) {
+		t.Fatalf("renaming %q", a.tmuxRenaming)
+	}
+}
+
+// The window clicked while another was being shown is shown once the
+// answer comes; an answer of a connection since lost takes nothing.
+func TestShowTmuxQueued(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	got := shows(a)
+	cmd := []string{"lys", "__tmux"}
+	view := proto.Session{ID: "v", Project: "p1", Pane: proto.Pane{ID: "vp", Tmux: "%1", Command: cmd}, Panes: []proto.Pane{{ID: "vp", Tmux: "%1", Command: cmd}}}
+	h.tmuxShowing, h.tmuxNext = true, &h.tmux[2]
+	old := h.gen
+	h.gen++
+	a.tmuxShowDone(h, old, h.tmux[0], view, nil)
+	if !h.tmuxShowing || h.tmuxNext == nil || len(*got) != 0 || a.session("v") != nil {
+		t.Fatalf("an old connection's answer: showing %v, next %v, shown %q", h.tmuxShowing, h.tmuxNext, *got)
+	}
+	a.tmuxShowDone(h, h.gen, h.tmux[0], view, nil)
+	if h.tmuxShowing || h.tmuxNext != nil || a.selected != "v" || !slices.Equal(*got, []string{"%3"}) {
+		t.Errorf("showing %v, next %v, selected %q, shown %q", h.tmuxShowing, h.tmuxNext, a.selected, *got)
+	}
+}
+
+// A session killed in Lys is forgotten, its place, fold and hiding, and
+// its views end with it.
+func TestTmuxKillSession(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	tmuxView(a, h, "%3")
+	a.prefs.TmuxOrder = map[string][]string{h.name: {"board", "work"}}
+	a.prefs.TmuxHidden = map[string]bool{h.name + ":board": true}
+	a.prefs.Collapsed = map[string]bool{tmuxFoldKey(h.name, "board"): true}
+	a.tmuxSessionKilled(h, "board", a.tmuxViewers(h, h.tmux[2:]))
+	if a.session("v-%3") != nil {
+		t.Error("board's view is still open")
+	}
+	if !slices.Equal(a.prefs.TmuxOrder[h.name], []string{"work"}) || len(a.prefs.TmuxHidden) != 0 || len(a.prefs.Collapsed) != 0 {
+		t.Errorf("kept order %q, hidden %v, folds %v", a.prefs.TmuxOrder, a.prefs.TmuxHidden, a.prefs.Collapsed)
+	}
+}
+
+// What the sidebar kept of a session goes once its host has not listed
+// it for a while, and of a renamed one goes to the new name; a list with
+// no windows, as one that failed, forgets nothing.
+func TestTmuxPrefsPruned(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.prefs.TmuxOrder = map[string][]string{h.name: {"gone", "work"}}
+	a.prefs.TmuxHidden = map[string]bool{h.name + ":gone": true}
+	a.prefs.Collapsed = map[string]bool{tmuxFoldKey(h.name, "gone"): true, tmuxFoldKey(h.name, "board"): true}
+	t0 := time.Now()
+	ws := h.tmux
+	h.tmux = nil
+	a.pruneTmuxPrefs(h, t0)
+	a.pruneTmuxPrefs(h, t0.Add(time.Hour))
+	h.tmux = ws
+	a.pruneTmuxPrefs(h, t0)
+	if !a.prefs.TmuxHidden[h.name+":gone"] {
+		t.Fatal("gone forgotten at once")
+	}
+	a.pruneTmuxPrefs(h, t0.Add(tmuxGrace))
+	if a.prefs.TmuxHidden[h.name+":gone"] || a.prefs.Collapsed[tmuxFoldKey(h.name, "gone")] || !slices.Equal(a.prefs.TmuxOrder[h.name], []string{"work"}) {
+		t.Errorf("gone kept: order %q, hidden %v, folds %v", a.prefs.TmuxOrder, a.prefs.TmuxHidden, a.prefs.Collapsed)
+	}
+	if !a.prefs.Collapsed[tmuxFoldKey(h.name, "board")] {
+		t.Error("board, listed, lost its fold")
+	}
+	a.renameTmuxSession(h, "board", "ops")
+	if a.prefs.Collapsed[tmuxFoldKey(h.name, "board")] || !a.prefs.Collapsed[tmuxFoldKey(h.name, "ops")] {
+		t.Errorf("the fold did not follow the rename: %v", a.prefs.Collapsed)
+	}
+}
+
+// A session dragged keeps the place of one its host does not list at the
+// moment.
+func TestMoveTmuxSessionKeepsAbsent(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.prefs.TmuxOrder = map[string][]string{h.name: {"gone", "work", "board"}}
+	a.moveTmuxSession(h, "board", "work", true)
+	if got := a.prefs.TmuxOrder[h.name]; !slices.Equal(got, []string{"gone", "board", "work"}) {
+		t.Errorf("order %q", got)
+	}
+}
+
+// A host removed takes what the sidebar kept of it; one renamed carries it.
+func TestHostPrefs(t *testing.T) {
+	a := testApp(t)
+	a.prefs.Collapsed = map[string]bool{"host:pi": true, "tmux:pi:work": true, "empty:box": true, "p1": true}
+	a.prefs.TmuxHidden = map[string]bool{"pi:work": true}
+	a.prefs.TmuxOrder = map[string][]string{"pi": {"work"}}
+	a.renameHostPrefs("pi", "rpi")
+	if !a.prefs.Collapsed["host:rpi"] || !a.prefs.Collapsed["tmux:rpi:work"] || !a.prefs.TmuxHidden["rpi:work"] || len(a.prefs.TmuxOrder["rpi"]) != 1 {
+		t.Fatalf("after rename: %v %v %v", a.prefs.Collapsed, a.prefs.TmuxHidden, a.prefs.TmuxOrder)
+	}
+	a.forgetHostPrefs("rpi")
+	if len(a.prefs.Collapsed) != 2 || len(a.prefs.TmuxHidden) != 0 || len(a.prefs.TmuxOrder) != 0 {
+		t.Errorf("after removal: %v %v %v", a.prefs.Collapsed, a.prefs.TmuxHidden, a.prefs.TmuxOrder)
+	}
+}
+
+// A folded machine, and the folded line of hidden tmux sessions, tell how
+// many under them need the user.
+func TestFoldedNeedsYou(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	box := withHost(t, a, "box") // its one session waits
+	h.tmux[2].Status = proto.Waiting
+	a.prefs.TmuxHidden = map[string]bool{h.name + ":board": true}
+	a.prefs.Collapsed = map[string]bool{hostFoldKey(box): true}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	tt.Frame()
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == locales.SidebarNeedsYou(1) {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d needs-you counts, want box's and the hidden line's: %q", n, tt.Texts())
+	}
+}
+
+// A drag whose row went ends, and a window moved is followed for a while
+// only.
+func TestTmuxDragFollowExpire(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	tt := ui.NewTester(a.view, 1100, 700)
+	a.tmuxMv = tmuxMove{host: h, pane: "%9"}
+	a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00%9\x00board", time.Now().Add(-time.Minute)
+	tt.Frame()
+	tt.Frame()
+	if a.tmuxMv != (tmuxMove{}) {
+		t.Errorf("the drag of a row gone stays: %+v", a.tmuxMv)
+	}
+	if a.tmuxFollow != "" {
+		t.Errorf("an old follow stays: %q", a.tmuxFollow)
+	}
+}
+
+// The tmux setup's report reads in the app's language: no raw state, and
+// the login agents named once.
+func TestTmuxSetupWords(t *testing.T) {
+	if got := tmuxSetupTitle("agents"); got != locales.TmuxSetupAgents() {
+		t.Errorf("agents: %q", got)
+	}
+	if got := tmuxSetupTitle("agent:save"); got != locales.TmuxSetupAgent("save") {
+		t.Errorf("agent:save: %q", got)
+	}
+	if got := tmuxSetupStateText("unloaded"); got != locales.TmuxStateUnloaded() {
+		t.Errorf("unloaded: %q", got)
+	}
+	if got := tmuxSetupStateText("brand-new"); got != "brand-new" {
+		t.Errorf("an unknown state: %q", got)
 	}
 }

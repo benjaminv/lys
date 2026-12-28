@@ -2,6 +2,8 @@ package main
 
 import (
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -64,12 +66,16 @@ func (a *App) tmuxGroupsOf(h *host) [][]proto.TmuxWindow {
 // moveTmuxSession puts a session before or after another in the host's
 // order of sessions.
 func (a *App) moveTmuxSession(h *host, session, target string, before bool) {
-	var order []string
+	// The order as kept, with the sessions not in it after, as shown: a
+	// session absent from this list, as one whose host lists it again in
+	// a moment, keeps its place.
+	order := slices.Clone(a.prefs.TmuxOrder[h.name])
 	for _, g := range a.tmuxGroupsOf(h) {
-		if s := g[0].Session; s != session {
+		if s := g[0].Session; !slices.Contains(order, s) {
 			order = append(order, s)
 		}
 	}
+	order = slices.DeleteFunc(order, func(s string) bool { return s == session })
 	at := slices.Index(order, target)
 	if at < 0 {
 		return
@@ -93,14 +99,149 @@ func (a *App) renameTmuxOrder(h *host, from, to string) {
 	}
 }
 
-// dropTmuxOrder takes a killed session out of the host's order, so that a
-// new one of its name does not take its place.
-func (a *App) dropTmuxOrder(h *host, session string) {
-	order := a.prefs.TmuxOrder[h.name]
-	if i := slices.Index(order, session); i >= 0 {
-		a.prefs.TmuxOrder[h.name] = slices.Delete(order, i, i+1)
-		a.savePrefs()
+// forgetTmuxSession forgets what the sidebar kept of a host's tmux
+// session, killed or long gone, so that a new one of its name starts
+// afresh: its place, its fold, and whether it was hidden.
+func (a *App) forgetTmuxSession(h string, session string) {
+	if order := a.prefs.TmuxOrder[h]; slices.Contains(order, session) {
+		a.prefs.TmuxOrder[h] = slices.DeleteFunc(slices.Clone(order), func(s string) bool { return s == session })
+		if len(a.prefs.TmuxOrder[h]) == 0 {
+			delete(a.prefs.TmuxOrder, h)
+		}
 	}
+	delete(a.prefs.Collapsed, "tmux:"+h+":"+session)
+	delete(a.prefs.TmuxHidden, h+":"+session)
+	delete(a.tmuxGone, h+":"+session)
+	a.savePrefs()
+}
+
+// renameTmuxSession carries what the sidebar kept of a renamed session to
+// its new name.
+func (a *App) renameTmuxSession(h *host, from, to string) {
+	a.renameTmuxOrder(h, from, to)
+	if a.prefs.TmuxHidden[h.name+":"+from] {
+		delete(a.prefs.TmuxHidden, h.name+":"+from)
+		a.prefs.TmuxHidden[h.name+":"+to] = true
+	}
+	if a.prefs.Collapsed[tmuxFoldKey(h.name, from)] {
+		delete(a.prefs.Collapsed, tmuxFoldKey(h.name, from))
+		a.prefs.Collapsed[tmuxFoldKey(h.name, to)] = true
+	}
+	a.savePrefs()
+}
+
+// tmuxFoldKey is the key of prefs.Collapsed that folds a tmux session.
+func tmuxFoldKey(host, session string) string { return "tmux:" + host + ":" + session }
+
+// tmuxGrace is how long a tmux session the sidebar kept something of may
+// be absent from its host's list before that is forgotten: tmux-resurrect
+// brings sessions back a moment after a reboot.
+const tmuxGrace = 5 * time.Minute
+
+// pruneTmuxPrefs forgets what the sidebar kept of a host's tmux sessions
+// absent from its list for tmuxGrace. Only a list of a connected host,
+// with windows, is taken for the truth: an older kerod's that failed is
+// empty.
+func (a *App) pruneTmuxPrefs(h *host, now time.Time) {
+	if h.remote() && h.conn != connReady || len(h.tmux) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, w := range h.tmux {
+		listed[w.Session] = true
+	}
+	kept := map[string]bool{}
+	for _, s := range a.prefs.TmuxOrder[h.name] {
+		kept[s] = true
+	}
+	for k := range a.prefs.TmuxHidden {
+		if s, ok := strings.CutPrefix(k, h.name+":"); ok {
+			kept[s] = true
+		}
+	}
+	for k := range a.prefs.Collapsed {
+		if s, ok := strings.CutPrefix(k, "tmux:"+h.name+":"); ok {
+			kept[s] = true
+		}
+	}
+	if a.tmuxGone == nil {
+		a.tmuxGone = map[string]time.Time{}
+	}
+	for s := range kept {
+		k := h.name + ":" + s
+		switch since, ok := a.tmuxGone[k]; {
+		case listed[s]:
+			delete(a.tmuxGone, k)
+		case !ok:
+			a.tmuxGone[k] = now
+		case now.Sub(since) >= tmuxGrace:
+			a.forgetTmuxSession(h.name, s)
+		}
+	}
+}
+
+// forgetHostPrefs forgets what the sidebar kept of a host removed: its
+// folds, and its tmux sessions'. Only on a removal the user made, not a
+// host missing from a configuration, which may be one being edited.
+func (a *App) forgetHostPrefs(name string) {
+	for k := range a.prefs.Collapsed {
+		if h, ok := prefsHost(k); ok && strings.EqualFold(h, name) {
+			delete(a.prefs.Collapsed, k)
+		}
+	}
+	for k := range a.prefs.TmuxHidden {
+		if h, _, _ := strings.Cut(k, ":"); strings.EqualFold(h, name) {
+			delete(a.prefs.TmuxHidden, k)
+		}
+	}
+	for h := range a.prefs.TmuxOrder {
+		if strings.EqualFold(h, name) {
+			delete(a.prefs.TmuxOrder, h)
+		}
+	}
+	a.savePrefs()
+}
+
+// prefsHost is the host a key of prefs.Collapsed is of, if it is a host's:
+// its heading's, its empty projects', its sessions of no project, its
+// hidden tmux sessions', or one of its tmux sessions'. A host's name has
+// no colon.
+func prefsHost(k string) (string, bool) {
+	for _, p := range []string{"host:", "empty:", "other:", "tmuxhidden:"} {
+		if h, ok := strings.CutPrefix(k, p); ok {
+			return h, true
+		}
+	}
+	if rest, ok := strings.CutPrefix(k, "tmux:"); ok {
+		h, _, ok := strings.Cut(rest, ":")
+		return h, ok
+	}
+	return "", false
+}
+
+// renameHostPrefs carries what the sidebar kept of a host to its new name.
+func (a *App) renameHostPrefs(from, to string) {
+	if from == to {
+		return
+	}
+	for k, v := range a.prefs.Collapsed {
+		if h, ok := prefsHost(k); ok && h == from {
+			delete(a.prefs.Collapsed, k)
+			i := strings.Index(k, ":")
+			a.prefs.Collapsed[k[:i+1]+to+k[i+1+len(from):]] = v
+		}
+	}
+	for k, v := range a.prefs.TmuxHidden {
+		if s, ok := strings.CutPrefix(k, from+":"); ok {
+			delete(a.prefs.TmuxHidden, k)
+			a.prefs.TmuxHidden[to+":"+s] = v
+		}
+	}
+	if order, ok := a.prefs.TmuxOrder[from]; ok {
+		delete(a.prefs.TmuxOrder, from)
+		a.prefs.TmuxOrder[to] = order
+	}
+	a.savePrefs()
 }
 
 // placeTmuxWindow moves the window of pane before or after the window of
@@ -119,7 +260,7 @@ func (a *App) placeTmuxWindow(h *host, pane, target string, before bool) {
 			return
 		}
 		if onScreen && to != "" {
-			a.tmuxFollow = h.name + "\x00" + pane + "\x00" + to
+			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+to, time.Now()
 		}
 	})
 }
@@ -135,7 +276,7 @@ func (a *App) moveTmuxWindow(h *host, pane, session string) {
 		// tmux moves the client that showed it to another window: it
 		// follows the window.
 		if onScreen {
-			a.tmuxFollow = h.name + "\x00" + pane + "\x00" + session
+			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+session, time.Now()
 		}
 	})
 }

@@ -1049,6 +1049,86 @@
       }
     }
   },
+  "hostStaleBuildTip": "The service on {host} runs an older build of Lys {version} than the one installed there: restart it to run the new build.",
+  "@hostStaleBuildTip": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "hostConnectingTo": "Connecting to {host}…",
+  "@hostConnectingTo": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "hostOnDemand": "Not connected: connects when you open something on it",
+  "hostConnect": "Connect",
+  "tmuxStateOk": "OK",
+  "tmuxStateMissing": "missing",
+  "tmuxStateOther": "other",
+  "tmuxStatePending": "pending",
+  "tmuxStateNeeded": "needed",
+  "tmuxStateFails": "fails",
+  "tmuxStateDiffers": "differs",
+  "tmuxStateBroken": "broken",
+  "tmuxStateUnknown": "unknown",
+  "tmuxStateSkipped": "skipped",
+  "tmuxStateUnloaded": "not loaded",
+  "tmuxStateDisabled": "disabled",
+  "tmuxStateNote": "note",
+  "tmuxStateRunning": "running",
+  "tmuxStateStopped": "stopped",
+  "tmuxStateWritten": "written",
+  "tmuxStateInstalled": "installed",
+  "tmuxStateError": "error",
+  "tmuxStateMigrated": "migrated",
+  "tmuxStateAdded": "added",
+  "tmuxStateRemoved": "removed",
+  "tmuxStateLoaded": "loaded",
+  "tmuxStateEnabled": "enabled",
+  "tmuxStateWarning": "warning",
+  "tmuxSetupHook": "Claude Code hook",
+  "tmuxSetupPatch": "tmux-resurrect patch",
+  "tmuxSetupAgent": "Login agent: {kind}",
+  "@tmuxSetupAgent": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "tmuxSetupAgents": "Login agents",
+  "tmuxSetupBackup": "Backup",
+  "tmuxSetupLinger": "Run at boot (systemd linger)",
+  "tmuxSetupServer": "tmux server",
+  "tmuxSetupResult": "Result",
+  "tmuxSetupReload": "Reload",
+  "tmuxSetupApplyTitle": "Set up tmux on {host}?",
+  "@tmuxSetupApplyTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "tmuxSetupApplyDetail": "This installs tmux-resurrect and tmux-continuum, adds the Claude Code hook, writes Lys's lines in ~/.tmux.conf, and starts tmux at login on {host}. What it replaces is backed up there first.",
+  "@tmuxSetupApplyDetail": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "setLysServer": "Lys server",
+  "tmuxRenameWindow": "Window name",
+  "tmuxRenameSession": "tmux session name",
   "hostStaleTip": "The service on {host} still runs Lys {was}, and Lys {version} is installed there: restart it to run the new version.",
   "@hostStaleTip": {
     "placeholders": {

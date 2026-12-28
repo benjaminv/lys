@@ -9,15 +9,18 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// tmuxKey names a tmux window for notifications by its host and its pane,
+// tmuxKey names a tmux window by its host, its tmux server and its pane,
 // which tmux keeps while the window lives, whatever it is moved or renamed
-// to. A pane's id (%3) has no "|", so the host is all before the last.
+// to: pane ids repeat across hosts, and a new server starts again at %0.
+// An older kerod tells no server. Neither a pane's id (%3) nor a server's
+// has a "|", so the host is all before the last two.
 func tmuxKey(h *host, w proto.TmuxWindow) string {
-	return h.name + "|" + w.Pane
+	return h.name + "|" + w.Server + "|" + w.Pane
 }
 
 // tmuxKeyHost is the host's name in a tmuxKey.
 func tmuxKeyHost(k string) string {
+	k = k[:strings.LastIndex(k, "|")]
 	return k[:strings.LastIndex(k, "|")]
 }
 
@@ -68,7 +71,7 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 	if a.tmuxStatuses == nil {
 		a.tmuxStatuses, a.tmuxUnread = map[string]proto.Status{}, map[string]bool{}
 	}
-	live, listed, ready := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	live, listed := map[string]bool{}, map[string]bool{}
 	for _, h := range a.hosts {
 		listed[h.name] = false
 		// What a lost host's windows said is old news. Its marks stay for
@@ -76,17 +79,23 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 		if h.remote() && h.conn != connReady {
 			continue
 		}
-		ready[h.name] = true
 		// Back, it marks what finished meanwhile unread, without a
-		// notification each, as its sessions do.
-		quiet := first || h.remote() && !a.tmuxReady[h.name]
-		// A list that failed is empty: it tells no window went.
+		// notification each, as its sessions do: until its own first state
+		// since connecting came (tmuxReady), its list is the one from before.
+		quiet := first || !a.tmuxReady[h.name]
+		// A list that failed is empty, from an older kerod: it tells no
+		// window went. Marks kept meanwhile harm nothing, as a new tmux
+		// server's windows have keys of their own.
 		listed[h.name] = len(h.tmux) > 0
 		inSessions := a.tmuxInSessions(h)
 		for _, w := range h.tmux {
 			k := tmuxKey(h, w)
 			live[k] = true
 			if w.Status == "" || inSessions[w.Pane] {
+				// No agent now, or the session's to tell of: the next agent
+				// in the window starts afresh, not from the last one's state.
+				delete(a.tmuxStatuses, k)
+				delete(a.tmuxUnread, k)
 				continue
 			}
 			prev, seen := a.tmuxStatuses[k]
@@ -121,17 +130,20 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 			default:
 				continue
 			}
-			if a.set.BounceDock && (w.Status == proto.Waiting || w.Status == proto.Failed) {
-				mygo.App.Dock.Bounce(false)
-			}
 			if a.tmuxNotice != nil {
 				a.tmuxNotice(title)
 				continue
 			}
+			// No window: tests, where the Dock and notifications hang.
+			if a.win == nil {
+				continue
+			}
+			if a.set.BounceDock && (w.Status == proto.Waiting || w.Status == proto.Failed) {
+				mygo.App.Dock.Bounce(false)
+			}
 			a.showTmuxNotification(h, w, k, title, body)
 		}
 	}
-	a.tmuxReady = ready
 	// Forget the windows gone from a host's list, and every one of a
 	// host removed.
 	for k := range a.tmuxStatuses {
@@ -164,58 +176,4 @@ func (a *App) showTmuxNotification(h *host, w proto.TmuxWindow, k, title, body s
 		n.Close()
 	})
 	go n.Show()
-}
-
-// tmuxShown is a tmux window of a host's, as the footer counts it.
-type tmuxShown struct {
-	h *host
-	w proto.TmuxWindow
-}
-
-// tmuxMatching is the agents' windows of the hosts the app reaches that
-// want takes, given whether each is unread; not those the user's own
-// sessions show, which count as sessions.
-func (a *App) tmuxMatching(want func(w proto.TmuxWindow, unread bool) bool) []tmuxShown {
-	var out []tmuxShown
-	a.tmuxEach(want, func(h *host, w proto.TmuxWindow) { out = append(out, tmuxShown{h, w}) })
-	return out
-}
-
-// tmuxEach calls fn with each window tmuxMatching would list, without the
-// list: the footer counts them each frame.
-func (a *App) tmuxEach(want func(w proto.TmuxWindow, unread bool) bool, fn func(*host, proto.TmuxWindow)) {
-	for _, h := range a.hosts {
-		if h.remote() && h.conn != connReady {
-			continue
-		}
-		inSessions := a.tmuxInSessions(h)
-		for _, w := range h.tmux {
-			if w.Status == "" || inSessions[w.Pane] || !want(w, a.tmuxUnread[tmuxKey(h, w)]) {
-				continue
-			}
-			fn(h, w)
-		}
-	}
-}
-
-// jumpToTmux shows the next of the windows want takes after the one last
-// shown so, and reports whether there was one.
-func (a *App) jumpToTmux(key string, want func(w proto.TmuxWindow, unread bool) bool) bool {
-	ws := a.tmuxMatching(want)
-	if len(ws) == 0 {
-		return false
-	}
-	if a.tmuxJump == nil {
-		a.tmuxJump = map[string]string{}
-	}
-	i := 0
-	for j, x := range ws {
-		if tmuxKey(x.h, x.w) == a.tmuxJump[key] {
-			i = (j + 1) % len(ws)
-			break
-		}
-	}
-	a.tmuxJump[key] = tmuxKey(ws[i].h, ws[i].w)
-	a.showTmux(ws[i].h, ws[i].w)
-	return true
 }

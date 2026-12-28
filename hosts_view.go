@@ -62,6 +62,14 @@ func (a *App) hostHeader(c *ui.Context, pal *palette, h *host, top float32) {
 			chev := ui.Icon(c, chevronIcon).Size(10, 10).TextColor(col)
 			turn := chev.AnimateTo("turn", 90*(1-b2f(folded)), ui.Snappy)
 			chev.Rotate(turn).Opacity(chev.Animate("shown", b2f(hovered || folded), 120*time.Millisecond))
+			// Folded, it tells what needs the user under it, as a
+			// project's heading does.
+			if folded {
+				if n := a.hostNeeds(h); n > 0 {
+					ui.Spacer(c)
+					ui.Text(c, locales.SidebarNeedsYou(n)).FontSize(12.5).FontWeight(500).TextColor(pal.attention).SingleLine().Shrink(0)
+				}
+			}
 		})
 		a.hostState(c, pal, h)
 		if hovered && h.conn == connReady {
@@ -76,6 +84,25 @@ func (a *App) hostHeader(c *ui.Context, pal *palette, h *host, top float32) {
 			}
 		}
 	})
+}
+
+// hostNeeds is how many of a host's sessions and tmux windows need the
+// user, as its groups' headings count them.
+func (a *App) hostNeeds(h *host) int {
+	n := 0
+	for _, g := range a.hostGroups(h) {
+		for _, s := range g.sessions {
+			if s.Status == proto.Waiting {
+				n++
+			}
+		}
+	}
+	for _, w := range h.tmux {
+		if w.Status == proto.Waiting {
+			n++
+		}
+	}
+	return n
 }
 
 // hostFoldKey is the key of prefs.Collapsed that folds a machine's heading.
@@ -123,7 +150,7 @@ func (a *App) hostState(c *ui.Context, pal *palette, h *host) {
 		}
 	case h.stale():
 		b := ui.ButtonBase(c.Key("restart")).Height(22).Padding(0, 7).Gap(5).Radius(11).AlignItems(ui.Center).
-			Label(locales.HostRestartAction(h.name)).Tooltip(locales.HostStaleTip(h.name, h.daemonApp, h.info.Kero))
+			Label(locales.HostRestartAction(h.name)).Tooltip(a.hostStaleTip(h))
 		if b.Hovered() {
 			b.Background(pal.rowHover)
 		}
@@ -308,7 +335,9 @@ func (a *App) removeHost(name string) {
 		}
 	}
 	s.Hosts = keep
-	a.applySettings(s)
+	if a.applySettings(s) == nil {
+		a.forgetHostPrefs(name)
+	}
 }
 
 // installOnHost asks, then installs Kero on a host the app reaches over
@@ -538,4 +567,13 @@ func editorCommand(h *host, file string) []string {
 	}
 	return []string{"powershell.exe", "-NoProfile", "-Command",
 		`$e = if ($env:VISUAL) { $env:VISUAL } elseif ($env:EDITOR) { $env:EDITOR } else { 'edit' }; Invoke-Expression ($e + ' ' + ` + shell.PSQuote(shell.PSQuote(file)) + `)`}
+}
+
+// hostStaleTip says why a host's kerod wants restarting: an older version
+// than the one installed, or another build of it.
+func (a *App) hostStaleTip(h *host) string {
+	if h.rebuilt() {
+		return locales.HostStaleBuildTip(h.name, h.daemonApp)
+	}
+	return locales.HostStaleTip(h.name, h.daemonApp, h.info.Kero)
 }

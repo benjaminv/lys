@@ -59,7 +59,7 @@ func (a *App) run(id string, args map[string]string) {
 	case "session.previous":
 		a.selectOffset(-1)
 	case "session.rename":
-		a.startRename(a.selected)
+		a.renameShown()
 	case "pane.restart":
 		if s != nil {
 			a.restartSession(a.focusOf(s))

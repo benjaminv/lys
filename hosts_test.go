@@ -383,6 +383,11 @@ func TestHostVersions(t *testing.T) {
 	if h.stale() {
 		t.Error("kerod newer than the bridge that answered is stale")
 	}
+	// Of the bridge's version, but replaced since it started.
+	h.daemonApp, h.info.Kero, h.replaced = "0.2.0", "0.2.0", true
+	if !h.stale() {
+		t.Error("kerod whose executable was replaced is not stale")
+	}
 }
 
 // A host of the desktop app that takes updates from here is told of as one
