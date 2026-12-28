@@ -17,7 +17,12 @@ func TestParseForward(t *testing.T) {
 	if err != nil || r.Local || !r.Off {
 		t.Fatalf("%+v %v", r, err)
 	}
-	for _, bad := range []string{"x=pi local 0 a:1", "x=pi up 1 a:1", "x=pi local 1 a", "x=-oProxy local 1 a:1", "x=pi local 1 -a:1", "x=pi local 1 a:1 on"} {
+	for _, good := range []string{"x=ben@pi:2200 local 1 a:1", "x=ssh://ben@pi:2200 local 1 a:1"} {
+		if _, err := ParseForward(good); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+	for _, bad := range []string{"x=pi local 0 a:1", "x=pi up 1 a:1", "x=pi local 1 a", "x=-oProxy local 1 a:1", "x=pi local 1 -a:1", "x=pi local 1 a:1 on", "x=https://pi local 1 a:1", "x=wsl://Ubuntu local 1 a:1", "x=ssh:// local 1 a:1", "x=ben:pw@pi local 1 a:1"} {
 		if _, err := ParseForward(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}

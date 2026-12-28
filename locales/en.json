@@ -149,6 +149,7 @@
   "forwardOpen": "Open",
   "forwardConnecting": "Connecting…",
   "forwardBusy": "Port {port} is in use on this computer: it opens once the port is free",
+  "forwardClash": "Failed: port {port}, which your ~/.ssh/config also forwards for this host, could not open",
   "forwardFailed": "Failed: {reason}",
   "forwardOff": "Off",
   "forwardRemove": "Remove forward",

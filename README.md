@@ -19,7 +19,7 @@ lys new -n fix-login -- claude
 To run sessions on a Linux server, a Mac or a Windows PC, install the server build there, then add the machine in **Settings › Hosts**:
 
 ```sh
-curl -fsSL https://github.com/benjaminv/lys/releases/latest/download/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/benjaminv/lys/lys-v2/scripts/install-server.sh | sh
 ```
 
 See the [docs](docs/index.md) for more.

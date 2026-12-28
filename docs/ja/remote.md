@@ -25,13 +25,13 @@ Lys は、Linux の開発マシン、クラウドの VM、机の下の Mac mini�
 Linux マシン、クラウドの VM など、アプリのないマシンには、サーバー版の Lys をインストールします。root や管理者権限、ディスプレイ、GTK は不要です。Linux や macOS では:
 
 ```sh
-curl -fsSL https://github.com/benjaminv/lys/releases/latest/download/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/benjaminv/lys/lys-v2/scripts/install-server.sh | sh
 ```
 
 Windows では、PowerShell で:
 
 ```powershell
-irm https://github.com/benjaminv/lys/releases/latest/download/install-server.ps1 | iex
+irm https://raw.githubusercontent.com/benjaminv/lys/lys-v2/scripts/install-server.ps1 | iex
 ```
 
 ### ホストを追加する

@@ -1,54 +1,107 @@
-# Releasing Kero
+# Releasing Lys
 
-A release is a tag: pushing `vX.Y.Z` runs the Release workflow
-(`.github/workflows/release.yml`), which builds the app for macOS, Windows
-and Linux, the server build for each platform, runs the tests, and leaves
-it all in a draft release. Publishing the draft releases it.
+Lys 2 is released by hand from the `lys-v2` branch, on a Mac with Apple
+silicon. The GitHub workflows inherited from Kero (`release.yml`,
+`publish-release.yml`) are not used: this repository has none of the
+secrets they need.
+
+Two rules come before every step below:
+
+- A Fable review of the changes comes before every release.
+- The owner approves every push and every release.
 
 ## Steps
 
-1. Pick the version: a patch (2.1.4 → 2.1.5) for fixes and small
+1. Pick the version: a patch (2.0.4 → 2.0.5) for fixes and small
    changes, a minor for features.
-2. Set it in `mygo.json` (`"version"`).
-3. Add its section to the top of `CHANGELOG.md`: what changed since the
-   last release (`git log vX.Y.Z..HEAD`), for the people who use Kero,
-   not for who reads the code. Name settings as the app shows them
-   (Settings › Hosts), credit outside contributors (Thanks @name), and
-   say when hosts get a change with their next update. Leave out what
-   changes nothing a user would notice, and fixes not confirmed to work.
-4. Commit both as `Release X.Y.Z`, tag it `vX.Y.Z`, and push `main` and
-   the tag:
+
+2. Add a `## <version>` section to the top of `CHANGELOG.md`, and set
+   the version in `mygo.json` (`"version"`). `mygo build` refuses to sign
+   an update without the changelog section, and its text shows in the
+   app's update dialog. Write it for the people who use Lys, as
+   [CLAUDE.md](CLAUDE.md) says: the final user-visible outcome only. Name
+   settings as the app shows them (Settings › Hosts).
+
+3. Export the update signing key, without printing it:
 
    ```sh
-   git commit -am "Release X.Y.Z"
-   git tag vX.Y.Z
-   git push origin main
-   git push origin vX.Y.Z
+   export MYGO_UPDATER_PRIVATE_KEY="$(cat ~/.config/lys-release/mygo-update.key)"
    ```
 
-5. Wait for the Release run of the tag to finish (about 5 minutes):
+4. Build and sign the server build, for every platform:
 
    ```sh
-   gh run list --workflow release.yml --limit 1
-   gh run watch <run id> --exit-status
+   rm -rf build/server && sh scripts/build-server.sh
+   go run ./internal/update/sign build/server/lys-server-<version>-*
    ```
 
-6. Once every job succeeded, publish the draft, without asking:
+   The second command writes a `.sig` and a `.sha256` beside each
+   archive.
+
+5. Build the app, check its signature, and pack it:
 
    ```sh
-   gh release edit vX.Y.Z --draft=false
+   go tool mygo build -platform darwin/arm64 -skip-dmg -skip-notarize -o <dir>
+   cd <dir>
+   codesign -v Lys.app
+   COPYFILE_DISABLE=1 tar -czf Lys-darwin-arm64.app.tar.gz Lys.app
    ```
 
-   Where `gh` can't edit releases, run the Publish release workflow
-   (`.github/workflows/publish-release.yml`) on `main` instead: it
-   publishes the draft of `mygo.json`'s version.
+6. Commit the version and changelog, then, once approved, switch `gh` to
+   the `benjaminv` account and push `lys-v2`:
 
-   If a job failed, leave the draft unpublished and report what failed.
-   Fixed, the workflow can run again by hand (Run workflow on `main`),
-   which replaces the draft and moves the tag to that commit; a
-   published release stays as it is.
+   ```sh
+   gh auth switch --user benjaminv
+   git push origin lys-v2
+   ```
 
-The tag must match `mygo.json`'s version, or the run stops at its first
-job. Kero is released, so changes keep older apps, kerods and config
-files working: `proto.Version` goes up only for a breaking change to the
+7. Write the release notes (see below) to a file, and create the
+   release:
+
+   ```sh
+   gh release create lys2-v<version> --repo benjaminv/lys --target lys-v2 \
+     --latest --title "Lys <version>" --notes-file <notes> \
+     <dir>/Lys-darwin-arm64.app.tar.gz \
+     <dir>/lys-<version>-darwin-arm64.tar.gz \
+     <dir>/*.delta \
+     <dir>/update-darwin-arm64.json \
+     build/server/install-server.sh build/server/install-server.ps1 \
+     build/server/lys-server-<version>-*
+   ```
+
+   The server files are each platform's archive with its `.sig` and
+   `.sha256`. Never pass `--prerelease` for a stable release: a
+   pre-release is invisible to the app's updater and to
+   `install-server.sh`.
+
+8. Switch `gh` back to the account you use otherwise.
+
+## Release notes
+
+Public wording, for any reader: what changed for them, not how.
+
+```markdown
+## What's new
+
+- <one bullet per change a user would notice>
+
+## Install
+
+Lys already installed: choose Check for Updates. Servers update from
+Settings › Hosts.
+
+New install: download Lys-darwin-arm64.app.tar.gz, unpack it, move
+Lys.app to Applications, then run:
+
+    xattr -dr com.apple.quarantine /Applications/Lys.app
+
+Server build, on Linux or macOS:
+
+    curl -fsSL https://raw.githubusercontent.com/benjaminv/lys/lys-v2/scripts/install-server.sh | sh
+```
+
+## Compatibility
+
+Lys is released, so changes keep older apps, servers and config files
+working: `proto.Version` goes up only for a breaking change to the
 protocol, not for a new optional field or frame.

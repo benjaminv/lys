@@ -111,6 +111,34 @@ uninstall() {
 	echo "Removed Lys from $lib. Your settings and data stay in ~/.config/lys."
 }
 
+# latestVersion reads GitHub's list of releases, a field a line, and says
+# the highest version of the lys2-v releases that are neither drafts nor
+# pre-releases, compared number by number.
+latestVersion() {
+	awk '
+	function newer(a, b,   ap, bp, an, bn, n, m, i, x, y) {
+		ap = ""; bp = ""
+		if (index(a, "-")) { ap = substr(a, index(a, "-") + 1); a = substr(a, 1, index(a, "-") - 1) }
+		if (index(b, "-")) { bp = substr(b, index(b, "-") + 1); b = substr(b, 1, index(b, "-") - 1) }
+		n = split(a, an, "."); m = split(b, bn, ".")
+		for (i = 1; i <= (n > m ? n : m); i++) {
+			x = (i <= n) ? an[i] + 0 : 0; y = (i <= m) ? bn[i] + 0 : 0
+			if (x != y) return x > y
+		}
+		if (ap == bp || ap == "") return ap != bp
+		if (bp == "") return 0
+		return ap > bp
+	}
+	/"tag_name": *"/ { t = $0; sub(/.*"tag_name": *"/, "", t); sub(/".*/, "", t); d = 0 }
+	/"draft": *true/ { d = 1 }
+	/"prerelease": *false/ && !d && t ~ /^lys2-v[0-9]/ {
+		sub(/^lys2-v/, "", t)
+		if (best == "" || newer(t, best)) best = t
+		t = ""
+	}
+	END { if (best != "") print best }'
+}
+
 main() {
 	service=1
 	dry_run=0
@@ -170,9 +198,9 @@ main() {
 		# releases (lys-v1.5.3), which ship no server.
 		# Not a pre-release, as the app's updater offers none: a release's
 		# "prerelease" comes after its "tag_name".
-		version="$(fetch "https://api.github.com/repos/$repo/releases?per_page=50" | tr ',' '\n' | awk '
-			/"tag_name": *"/ { t = $0; sub(/.*"tag_name": *"/, "", t); sub(/".*/, "", t) }
-			/"prerelease": *false/ && t ~ /^lys2-v[0-9]/ { sub(/^lys2-v/, "", t); print t; exit }')"
+		# The highest version, not the first: the list is by date, and a
+		# fix of an older line can come after a newer release.
+		version="$(fetch "https://api.github.com/repos/$repo/releases?per_page=50" | tr ',' '\n' | latestVersion)"
 		[ -n "$version" ] || fail "could not find Lys's latest release"
 		;;
 	esac
@@ -244,7 +272,8 @@ main() {
 		unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/lysd.service"
 		manager() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
 	fi
-	if [ "$upgrade" = 1 ] && "$lib/lys" daemon status 2>/dev/null | grep -q '^kerod [0-9][0-9]* running'; then
+	# The status line names lysd, or kerod as an older server's does.
+	if [ "$upgrade" = 1 ] && "$lib/lys" daemon status 2>/dev/null | grep -Eq '^(lysd|kerod) [0-9]+ running'; then
 		# Never a restart unasked: it would end the programs of the sessions.
 		echo "The Lys server runs the version of before until it restarts: lys daemon restart (its sessions start again, the programs in them end)."
 	elif [ -f "$unit" ]; then

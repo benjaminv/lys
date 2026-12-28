@@ -128,6 +128,7 @@
   "forwardOpen": "開いています",
   "forwardConnecting": "接続中…",
   "forwardBusy": "このコンピュータでポート {port} が使用中です。空き次第開きます",
+  "forwardClash": "失敗: ~/.ssh/config でもこのホストに転送されているポート {port} を開けませんでした",
   "forwardFailed": "失敗: {reason}",
   "forwardOff": "オフ",
   "forwardRemove": "フォワードを削除",

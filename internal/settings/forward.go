@@ -5,6 +5,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"kero/internal/remote"
 )
 
 // Forward is a port forward kerod keeps open over ssh to Host (an ssh
@@ -53,7 +55,9 @@ func ParseForward(line string) (Forward, error) {
 		return Forward{}, fmt.Errorf("%q is not name=host local|remote port target-host:port [off]", line)
 	}
 	fw := Forward{Name: name, Host: f[0], Target: f[3]}
-	if strings.HasPrefix(fw.Host, "-") {
+	// The host is what kerod's ssh reaches, as an address of Settings ›
+	// Hosts takes it: an alias or [user@]host[:port], or an ssh:// one.
+	if a, err := remote.ParseAddr(fw.Host); err != nil || a.Scheme != "ssh" || strings.HasPrefix(fw.Host, "-") || strings.HasPrefix(a.Host, "-") {
 		return Forward{}, fmt.Errorf("%s: %q is no ssh host", name, fw.Host)
 	}
 	switch f[1] {

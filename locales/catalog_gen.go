@@ -1350,6 +1350,16 @@ func (msgs Messages) ForwardBusy(port string) string {
 	return Catalog.Format(msgs.locale, "forwardBusy", map[string]any{"port": port})
 }
 
+// ForwardClash says "Failed: port {port}, which your ~/.ssh/config also forwards for this host, could not open"
+// in the language the app shows.
+func ForwardClash(port string) string { return In(i18n.Locale()).ForwardClash(port) }
+
+// ForwardClash says "Failed: port {port}, which your ~/.ssh/config also forwards for this host, could not open"
+// in the language of msgs.
+func (msgs Messages) ForwardClash(port string) string {
+	return Catalog.Format(msgs.locale, "forwardClash", map[string]any{"port": port})
+}
+
 // ForwardFailed says "Failed: {reason}"
 // in the language the app shows.
 func ForwardFailed(reason string) string { return In(i18n.Locale()).ForwardFailed(reason) }

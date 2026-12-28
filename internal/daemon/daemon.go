@@ -409,8 +409,7 @@ func (d *Daemon) tickLoop() {
 		for _, p := range d.panes {
 			panes = append(panes, p)
 		}
-		// A server, or a kerod others reach over the network, stays.
-		idle := len(d.sessions) == 0 && d.conns == 0 && !d.opts.Serve && !d.net.active()
+		idle := d.idleLocked()
 		if !idle {
 			d.idleAt = now
 		}
@@ -432,6 +431,13 @@ func (d *Daemon) tickLoop() {
 			return
 		}
 	}
+}
+
+// idleLocked reports whether kerod has nothing to stay for; d.mu is held.
+// A server, or a kerod others reach over the network, stays, as does one
+// keeping a port forward open, which Settings says outlives the app.
+func (d *Daemon) idleLocked() bool {
+	return len(d.sessions) == 0 && d.conns == 0 && !d.opts.Serve && !d.net.active() && len(d.forwards) == 0
 }
 
 func newID() string {

@@ -128,6 +128,7 @@
   "forwardOpen": "已打开",
   "forwardConnecting": "连接中…",
   "forwardBusy": "这台电脑上的端口 {port} 正在使用：端口空出后会打开",
+  "forwardClash": "失败：~/.ssh/config 也为这台主机转发的端口 {port} 无法打开",
   "forwardFailed": "失败：{reason}",
   "forwardOff": "关闭",
   "forwardRemove": "删除转发",

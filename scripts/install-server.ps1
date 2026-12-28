@@ -109,8 +109,10 @@ function Install-Lys {
 	if ($v.StartsWith('@')) {
 		# This script, run from the repository: the latest release.
 		[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-		# The newest tagged lys2-v: the repository also holds Lys 1.x's releases.
-		$tag = [string]((Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=50") | Where-Object { $_.tag_name -match '^lys2-v[0-9]' -and -not $_.prerelease } | Select-Object -First 1).tag_name
+		# The highest tagged lys2-v: the repository also holds Lys 1.x's
+		# releases, and the list is by date, so a fix of an older line can
+		# come first.
+		$tag = [string]((Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=50") | Where-Object { $_.tag_name -match '^lys2-v[0-9]+\.[0-9]+\.[0-9]+$' -and -not $_.prerelease -and -not $_.draft } | Sort-Object { [version]$_.tag_name.Substring(6) } -Descending | Select-Object -First 1).tag_name
 		if (-not $tag) { Fail "could not find Lys's latest release" }
 		$v = $tag.Substring(6)
 	}
@@ -192,7 +194,7 @@ function Install-Lys {
 
 	$running = $false
 	if ($upgrade) {
-		$running = [bool](Quiet daemon status | Select-String -Quiet '^kerod [0-9]+ running')
+		$running = [bool](Quiet daemon status | Select-String -Quiet '^(lysd|kerod) [0-9]+ running')
 	}
 	if ($running) {
 		# Never a restart unasked: it would end the programs of the sessions.

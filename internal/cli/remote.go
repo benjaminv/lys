@@ -154,7 +154,7 @@ func connectWithin(host string, d time.Duration) (*client.Client, func(), error)
 	if err != nil {
 		rc.Close()
 		if errors.Is(err, client.ErrVersion) {
-			return nil, nil, fmt.Errorf("%w: kerod on %s runs Lys %s: update it, or this one (lys -H %s daemon update)", errUnreachable, host, rc.Welcome.Host.Kero, host)
+			return nil, nil, fmt.Errorf("%w: lysd on %s runs Lys %s: update it, or this one (lys -H %s daemon update)", errUnreachable, host, rc.Welcome.Host.Kero, host)
 		}
 		return nil, nil, fmt.Errorf("%w: %s: %v", errUnreachable, host, err)
 	}
@@ -235,10 +235,10 @@ func listAll(asJSON bool) error {
 func hostDaemonState(c *client.Client) {
 	var st proto.State
 	if err := c.Call("state", nil, &st); err != nil {
-		fmt.Printf("kerod: its state: %v\n", err)
+		fmt.Printf("lysd: its state: %v\n", err)
 		return
 	}
-	fmt.Printf("kerod: Lys %s, pid %d, %d sessions\n", orDash(c.Welcome.App), c.Welcome.PID, len(st.Sessions))
+	fmt.Printf("lysd: Lys %s, pid %d, %d sessions\n", orDash(c.Welcome.App), c.Welcome.PID, len(st.Sessions))
 }
 
 // hostsCmd manages the hosts the app shows and -H reaches, which the
@@ -335,7 +335,7 @@ func hostsCmd(args []string) error {
 		}
 		c, err := client.ConnectVia(rc)
 		if err != nil {
-			return fmt.Errorf("kerod: %w", err)
+			return fmt.Errorf("lysd: %w", err)
 		}
 		defer c.Close()
 		hostDaemonState(c)
