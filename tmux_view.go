@@ -494,27 +494,36 @@ func (a *App) showTmux(h *host, w proto.TmuxWindow) {
 	go func() {
 		var s proto.Session
 		err := cl.Call("tmux.show", p, &s)
-		a.update(func() {
-			h.tmuxShowing = false
-			next := h.tmuxNext
-			h.tmuxNext = nil
-			if err != nil {
-				a.toast(err.Error())
-				return
-			}
-			a.addPending(h, s)
-			a.selectSession(s.ID)
-			// Where the window is now: it may have moved, or gone.
-			if next != nil && next.Pane != w.Pane {
-				for _, now := range h.tmux {
-					if now.Pane == next.Pane {
-						a.showTmux(h, now)
-						break
-					}
-				}
-			}
-		})
+		a.update(func() { a.tmuxShowDone(h, gen, w, s, err) })
 	}()
+}
+
+// tmuxShowDone takes kerod's answer to tmux.show of w, sent on the
+// connection gen, and shows the window clicked meanwhile.
+func (a *App) tmuxShowDone(h *host, gen int, w proto.TmuxWindow, s proto.Session, err error) {
+	// An old connection's answer: the window clicked since is the new
+	// connection's to show, and the session it tells of may be gone.
+	if h.gen != gen {
+		return
+	}
+	h.tmuxShowing = false
+	next := h.tmuxNext
+	h.tmuxNext = nil
+	if err != nil {
+		a.toast(err.Error())
+		return
+	}
+	a.addPending(h, s)
+	a.selectSession(s.ID)
+	// Where the window is now: it may have moved, or gone.
+	if next != nil && next.Pane != w.Pane {
+		for _, now := range h.tmux {
+			if now.Pane == next.Pane {
+				a.showTmux(h, now)
+				break
+			}
+		}
+	}
 }
 
 // tmuxSlow is how long a host may take to show a window before the user

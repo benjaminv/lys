@@ -318,3 +318,23 @@ func TestTmuxRenameTwoHosts(t *testing.T) {
 		t.Fatalf("renaming %q", a.tmuxRenaming)
 	}
 }
+
+// The window clicked while another was being shown is shown once the
+// answer comes; an answer of a connection since lost takes nothing.
+func TestShowTmuxQueued(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	got := shows(a)
+	cmd := []string{"lys", "__tmux"}
+	view := proto.Session{ID: "v", Project: "p1", Pane: proto.Pane{ID: "vp", Tmux: "%1", Command: cmd}, Panes: []proto.Pane{{ID: "vp", Tmux: "%1", Command: cmd}}}
+	h.tmuxShowing, h.tmuxNext = true, &h.tmux[2]
+	old := h.gen
+	h.gen++
+	a.tmuxShowDone(h, old, h.tmux[0], view, nil)
+	if !h.tmuxShowing || h.tmuxNext == nil || len(*got) != 0 || a.session("v") != nil {
+		t.Fatalf("an old connection's answer: showing %v, next %v, shown %q", h.tmuxShowing, h.tmuxNext, *got)
+	}
+	a.tmuxShowDone(h, h.gen, h.tmux[0], view, nil)
+	if h.tmuxShowing || h.tmuxNext != nil || a.selected != "v" || !slices.Equal(*got, []string{"%3"}) {
+		t.Errorf("showing %v, next %v, selected %q, shown %q", h.tmuxShowing, h.tmuxNext, a.selected, *got)
+	}
+}
