@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.5
+
+- A tmux window you rename in Lys shows its new name in the sidebar, also
+  when an agent runs in it.
+- Next and Previous Session, ⌘1 to ⌘9, Rename, Close and Go to Session work
+  on tmux windows too, and going to what needs you reaches them.
+- Machines Lys newly finds in your ~/.ssh/config connect the first time
+  you use one, not at launch.
+- Port forwards stay open after you quit Lys, show Open only once they
+  connect, and say when your ssh config already forwards the same port.
+- Agents run through node, as Gemini CLI, show their status in tmux.
+- Opening a tmux session that has the name of one renamed earlier no
+  longer shows or closes the other one's windows, and ending a renamed
+  session ends all of it.
+- Fewer false "done" notifications after a Mac wakes or a tmux server
+  restarts.
+- Set Up tmux asks before it changes a machine, keeps a linked
+  ~/.tmux.conf a link, and no longer hangs when the network does.
+- Lys checks tmux less often while its window is closed.
+
 ## 2.0.4
 
 - Agents in tmux on machines with tmux 3.4, as Ubuntu 24.04 and
