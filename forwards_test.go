@@ -84,7 +84,7 @@ func TestAddV1Forwards(t *testing.T) {
 // it stands.
 func TestForwardsPage(t *testing.T) {
 	a := testApp(t)
-	for _, l := range []string{"Engine dash=oracle local 7420 10.0.0.5:7420", "Next=oracle local 3074 localhost:3074", "Back=pi remote 2222 127.0.0.1:22 off", "Bad=zz local 17998 localhost:22"} {
+	for _, l := range []string{"Engine dash=oracle local 7420 10.0.0.5:7420", "Next=oracle local 3074 localhost:3074", "Back=pi remote 2222 127.0.0.1:22 off", "Bad=zz local 17998 localhost:22", "Clash=pi local 17999 localhost:22"} {
 		f, err := settings.ParseForward(l)
 		if err != nil {
 			t.Fatal(err)
@@ -95,12 +95,13 @@ func TestForwardsPage(t *testing.T) {
 		{Line: "Engine dash=oracle local 7420 10.0.0.5:7420", State: "open"},
 		{Line: "Next=oracle local 3074 localhost:3074", State: "busy"},
 		{Line: "Bad=zz local 17998 localhost:22", State: "failed", Detail: "ssh: Could not resolve hostname zz"},
+		{Line: "Clash=pi local 17999 localhost:22", State: "clash", Detail: "9999"},
 	}
 	a.ss.page = "forwards"
 	tt := ui.NewTester(a.settingsView, 820, 760)
 	tt.Frame()
 	shot(t, tt, "settings-forwards")
-	for _, want := range []string{"Engine dash", "Open", locales.ForwardBusy("3074"), "Failed: ssh: Could not resolve hostname zz", "Off"} {
+	for _, want := range []string{"Engine dash", "Open", locales.ForwardBusy("3074"), "Failed: ssh: Could not resolve hostname zz", locales.ForwardClash("9999"), "Off"} {
 		if !tt.HasText(want) {
 			t.Errorf("no %q: %q", want, tt.Texts())
 		}

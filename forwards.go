@@ -74,6 +74,8 @@ func (a *App) forwardRow(c *ui.Context, pal *palette, i int, f settings.Forward,
 		status, col = locales.ForwardBusy(strconv.Itoa(f.Port)), pal.attention
 	case st.State == "failed":
 		status, col = locales.ForwardFailed(st.Detail), pal.danger
+	case st.State == "clash":
+		status, col = locales.ForwardClash(st.Detail), pal.danger
 	}
 	if groupRows++; groupRows > 1 {
 		ui.Box(c).Height(1).Shrink(0).Background(pal.text.Alpha(0.07))
