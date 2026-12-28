@@ -286,3 +286,27 @@ func TestTmuxStartingViewHidden(t *testing.T) {
 		t.Error("an ended view is hidden")
 	}
 }
+
+// Pane ids repeat across hosts: renaming one host's %1 opens the field on
+// that row alone, and leaves the other host's %1 as it was.
+func TestTmuxRenameTwoHosts(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	box := withHost(t, a, "box")
+	box.tmux = []proto.TmuxWindow{{Session: "ops", Index: 1, Name: "deploy", Pane: "%1", Dir: "/srv"}}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	api, ok := tt.Find("api")
+	if !ok {
+		t.Fatalf("%q", tt.Texts())
+	}
+	tt.ClickAt(api.X+2, api.Y+api.H/2)
+	tt.ClickAt(api.X+2, api.Y+api.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("deploy") {
+		t.Fatalf("box's %%1 opened the rename field too: %q", tt.Texts())
+	}
+	if a.tmuxRenaming != tmuxKey(h, h.tmux[0]) {
+		t.Fatalf("renaming %q", a.tmuxRenaming)
+	}
+}

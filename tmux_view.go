@@ -145,7 +145,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 			floating(hdr.Background(pal.popover), pal)
 		} else if a.tmuxMv.host == h && a.tmuxMv.session == session {
 			a.defer_(func() {
-				if a.tmuxMv.session == session {
+				if a.tmuxMv.host == h && a.tmuxMv.session == session {
 					a.tmuxMv = tmuxMove{}
 				}
 			})
@@ -303,7 +303,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 	if h.remote() && h.conn != connReady {
 		row.Opacity(0.55)
 	}
-	renaming := a.tmuxRenaming == w.Pane
+	renaming := a.tmuxRenaming == tmuxKey(h, w)
 	// Dragged, the row takes its window before or after another; the row
 	// it is over shows where by a line.
 	if !renaming {
@@ -314,7 +314,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		} else if a.tmuxMv.host == h && a.tmuxMv.pane == w.Pane {
 			pane := w.Pane
 			a.defer_(func() {
-				if a.tmuxMv.pane == pane {
+				if a.tmuxMv.host == h && a.tmuxMv.pane == pane {
 					a.tmuxMv = tmuxMove{}
 				}
 			})
@@ -333,11 +333,11 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		a.showTmux(h, w)
 	}
 	if row.DoubleClicked() {
-		a.tmuxRenaming, a.renameBuf, a.renameFrames = w.Pane, tmuxName(w), 0
+		a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
 	}
 	row.ContextMenu(func(m *ui.Menu) {
 		if m.Item(locales.SessionRename()).Chosen() {
-			a.tmuxRenaming, a.renameBuf, a.renameFrames = w.Pane, tmuxName(w), 0
+			a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
 		}
 		if m.Item(locales.TmuxNewWindow()).Chosen() {
 			a.newTmuxWindowIn(h, w)
