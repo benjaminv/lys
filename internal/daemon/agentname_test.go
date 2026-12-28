@@ -34,8 +34,58 @@ func TestClaudePromptEmpty(t *testing.T) {
 		{"a link under the box", fmt.Sprintf(claudeBox, "") + "\x1b]8;id=a;file:///x\x1b\\~/x\x1b]8;;\a\r\n", true},
 		{"a link typed", fmt.Sprintf(claudeBox, "\x1b]8;;file:///x\x1b\\x\x1b]8;;\x1b\\"), false},
 	} {
-		if got := claudePromptEmpty(c.screen); got != c.want {
+		// Wherever the cursor is: at the box's start, it takes no typed
+		// text for a suggestion.
+		start := cell{boxStart, strings.Count(c.screen[:max(strings.LastIndex(c.screen, "❯"), 0)], "\n")}
+		for _, cursor := range []cell{noCell, start} {
+			if got := claudePromptEmpty(c.screen, cursor); got != c.want {
+				t.Errorf("%s, cursor %v: %v, want %v", c.name, cursor, got, c.want)
+			}
+		}
+	}
+}
+
+// What Claude Code 2.1.358 draws after its ❯ on a light background, where
+// a suggestion is grey, not dim: captured from tmux 3.4, or where named
+// from Claude itself. The cursor's column is as captured.
+func TestClaudePromptEmptyLight(t *testing.T) {
+	for _, c := range []struct {
+		name, box string
+		x         int
+		want      bool
+	}{
+		{"after a reply", "\x1b[38;5;240myes, push feature/remote-image-paste as a backup\x1b[39m", 2, true},
+		{"at launch", "\x1b[38;5;240mTry \"fix lint errors\"\x1b[39m", 2, true},
+		{"ANSI theme", "\x1b[90mTry \"fix lint errors\"\x1b[39m", 2, true},
+		{"true colour, no tmux", "\x1b[38;2;95;95;95mTry \"how does <filepath> work?\"", 2, true},
+		{"typed", "half typed", 12, false},
+		{"typed, ctrl+a", "half typed", 2, false},
+		{"command", "\x1b[38;5;63m/clear\x1b[39m", 8, false},
+		{"command, ctrl+a", "/clear", 2, false},
+		{"command, no tmux", "\x1b[38;2;76;76;238m/clear\x1b[39m", 8, false},
+		{"command with a grey hint", "\x1b[38;5;63m/rename  \x1b[38;5;240m[name]\x1b[39m", 10, false},
+		{"command with a grey hint, ctrl+a", "/rename\x1b[38;5;240m[name]\x1b[39m", 2, false},
+		{"command with a hint, ANSI theme, ctrl+a", "/rename\x1b[90m[name]\x1b[39m", 2, false},
+		{"ultrathink, ctrl+a", "u\x1b[38;5;130ml\x1b[38;5;94mt\x1b[38;5;29mr\x1b[38;5;26ma\x1b[38;5;62mt\x1b[38;5;127mh\x1b[38;5;160mi\x1b[38;5;130mn\x1b[38;5;94mk\x1b[39m", 2, false},
+		{"pasted, ctrl+a", "[Pasted text #1 +30 lines]", 2, false},
+		// Not seen of Claude: in doubt, the box holds text.
+		{"grey, the cursor after it", "\x1b[38;5;240mTry it\x1b[39m", 8, false},
+		{"grey, the cursor in it", "\x1b[38;5;240mTry it\x1b[39m", 3, false},
+		{"another colour at the start", "\x1b[38;5;63m/clear\x1b[39m", 2, false},
+		{"another grey", "\x1b[38;5;241mTry it\x1b[39m", 2, false},
+		{"a grey background", "\x1b[48;5;240mTry it\x1b[49m", 2, false},
+		{"grey, then the default", "\x1b[38;5;240mTry\x1b[39m it", 2, false},
+		{"grey, then dim", "\x1b[38;5;240mTry\x1b[2m it\x1b[0m", 2, false},
+	} {
+		screen := "❯ earlier\n" + fmt.Sprintf(strings.ReplaceAll(claudeBox, "❯ ", "\x1b[39m❯\u00a0"), c.box)
+		if got := claudePromptEmpty(screen, cell{c.x, 2}); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+		// On another line, or not known, the cursor says nothing.
+		for _, cursor := range []cell{{c.x, 0}, {c.x, 3}, noCell} {
+			if claudePromptEmpty(screen, cursor) {
+				t.Errorf("%s: empty with the cursor at %v", c.name, cursor)
+			}
 		}
 	}
 }
@@ -51,14 +101,31 @@ func TestClaudePromptEmptySnapshot(t *testing.T) {
 	term.Resize(40, 8)
 	term.Feed([]byte("❯ earlier\r\n" + fmt.Sprintf(claudeBox, "\x1b[2mTry it\x1b[0m")))
 	until(t, func() bool { return strings.Contains(term.Text(), "shortcuts") })
-	if !claudePromptEmpty(string(term.Snapshot())) {
+	if !claudePromptEmpty(paneScreen(term)) {
 		t.Errorf("empty box not seen in %q", term.Snapshot())
 	}
 	for _, typed := range []string{"typed", "\x1b[38;2;177;185;249m/clear\x1b[39m", "\x1b[32m/compact\x1b[0m"} {
 		term.Feed([]byte("\x1b[2J\x1b[H" + fmt.Sprintf(claudeBox, typed)))
 		until(t, func() bool { return !strings.Contains(term.Text(), "Try it") })
-		if claudePromptEmpty(string(term.Snapshot())) {
+		if claudePromptEmpty(paneScreen(term)) {
 			t.Errorf("typed text taken as empty: %q", term.Snapshot())
+		}
+	}
+	// The grey suggestion of a light background, by the cursor: on the
+	// screen as it is, then with lines scrolled out above it.
+	for i, above := range []string{"\x1b[2J\x1b[H", "\x1b[2J\x1b[H" + strings.Repeat("❯ earlier\r\n", 30)} {
+		for _, grey := range []string{"\x1b[38;2;95;95;95m", "\x1b[38;5;240m", "\x1b[90m"} {
+			for _, c := range []struct {
+				move string
+				want bool
+			}{{"\x1b[3A\x1b[3G", true}, {"\x1b[3A\x1b[9G", false}, {"\x1b[2A\x1b[3G", false}} {
+				mark := fmt.Sprintf("mark%d%x%x", i, grey, c.move)
+				term.Feed([]byte(above + fmt.Sprintf(claudeBox, grey+"Try it\x1b[39m") + "\x1b]2;" + mark + "\a" + c.move))
+				until(t, func() bool { return term.Title() == mark })
+				if got := claudePromptEmpty(paneScreen(term)); got != c.want {
+					t.Errorf("suggestion in %q, %d, cursor %q: %v, want %v: %q", grey, i, c.move, got, c.want, term.Snapshot())
+				}
+			}
 		}
 	}
 }
