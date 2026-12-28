@@ -97,11 +97,17 @@ func (d *Daemon) refreshTmux() {
 		return
 	}
 	d.mu.Lock()
-	if seq < d.tmuxShown || slices.Equal(ws, d.tmuxWindows) {
+	if seq < d.tmuxShown {
 		d.mu.Unlock()
 		return
 	}
+	// Even unchanged, this list is the newest: an older one still under
+	// way must not replace it.
 	d.tmuxShown = seq
+	if slices.Equal(ws, d.tmuxWindows) {
+		d.mu.Unlock()
+		return
+	}
 	d.tmuxWindows = ws
 	d.mu.Unlock()
 	d.changed()
