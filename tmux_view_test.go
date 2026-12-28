@@ -7,6 +7,7 @@ import (
 
 	"kero/internal/proto"
 	"kero/internal/settings"
+	"kero/locales"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -411,5 +412,27 @@ func TestHostPrefs(t *testing.T) {
 	a.forgetHostPrefs("rpi")
 	if len(a.prefs.Collapsed) != 2 || len(a.prefs.TmuxHidden) != 0 || len(a.prefs.TmuxOrder) != 0 {
 		t.Errorf("after removal: %v %v %v", a.prefs.Collapsed, a.prefs.TmuxHidden, a.prefs.TmuxOrder)
+	}
+}
+
+// A folded machine, and the folded line of hidden tmux sessions, tell how
+// many under them need the user.
+func TestFoldedNeedsYou(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	box := withHost(t, a, "box") // its one session waits
+	h.tmux[2].Status = proto.Waiting
+	a.prefs.TmuxHidden = map[string]bool{h.name + ":board": true}
+	a.prefs.Collapsed = map[string]bool{hostFoldKey(box): true}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	tt.Frame()
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == locales.SidebarNeedsYou(1) {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d needs-you counts, want box's and the hidden line's: %q", n, tt.Texts())
 	}
 }

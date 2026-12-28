@@ -57,10 +57,23 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 	if line.Clicked() {
 		a.toggleProject(key)
 	}
+	needs := 0
+	for _, g := range hidden {
+		for _, w := range g {
+			if w.Status == proto.Waiting {
+				needs++
+			}
+		}
+	}
 	line.Children(func() {
 		ui.Text(c, locales.SidebarHiddenTmux(len(hidden))).FontSize(12).TextColor(pal.textFaint).SingleLine()
 		chev := ui.Icon(c, chevronIcon).Size(10, 10).TextColor(pal.textFaint)
 		chev.Rotate(chev.AnimateTo("turn", 90*b2f(open), ui.Snappy))
+		// Folded, as a session's heading does.
+		if !open && needs > 0 {
+			ui.Spacer(c)
+			ui.Text(c, locales.SidebarNeedsYou(needs)).FontSize(12).FontWeight(500).TextColor(pal.attention).SingleLine()
+		}
 	})
 	*gi++
 	if !open {

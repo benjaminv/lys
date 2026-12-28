@@ -62,6 +62,14 @@ func (a *App) hostHeader(c *ui.Context, pal *palette, h *host, top float32) {
 			chev := ui.Icon(c, chevronIcon).Size(10, 10).TextColor(col)
 			turn := chev.AnimateTo("turn", 90*(1-b2f(folded)), ui.Snappy)
 			chev.Rotate(turn).Opacity(chev.Animate("shown", b2f(hovered || folded), 120*time.Millisecond))
+			// Folded, it tells what needs the user under it, as a
+			// project's heading does.
+			if folded {
+				if n := a.hostNeeds(h); n > 0 {
+					ui.Spacer(c)
+					ui.Text(c, locales.SidebarNeedsYou(n)).FontSize(12.5).FontWeight(500).TextColor(pal.attention).SingleLine().Shrink(0)
+				}
+			}
 		})
 		a.hostState(c, pal, h)
 		if hovered && h.conn == connReady {
@@ -76,6 +84,25 @@ func (a *App) hostHeader(c *ui.Context, pal *palette, h *host, top float32) {
 			}
 		}
 	})
+}
+
+// hostNeeds is how many of a host's sessions and tmux windows need the
+// user, as its groups' headings count them.
+func (a *App) hostNeeds(h *host) int {
+	n := 0
+	for _, g := range a.hostGroups(h) {
+		for _, s := range g.sessions {
+			if s.Status == proto.Waiting {
+				n++
+			}
+		}
+	}
+	for _, w := range h.tmux {
+		if w.Status == proto.Waiting {
+			n++
+		}
+	}
+	return n
 }
 
 // hostFoldKey is the key of prefs.Collapsed that folds a machine's heading.
