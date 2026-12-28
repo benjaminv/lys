@@ -9,15 +9,18 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// tmuxKey names a tmux window for notifications by its host and its pane,
+// tmuxKey names a tmux window by its host, its tmux server and its pane,
 // which tmux keeps while the window lives, whatever it is moved or renamed
-// to. A pane's id (%3) has no "|", so the host is all before the last.
+// to: pane ids repeat across hosts, and a new server starts again at %0.
+// An older kerod tells no server. Neither a pane's id (%3) nor a server's
+// has a "|", so the host is all before the last two.
 func tmuxKey(h *host, w proto.TmuxWindow) string {
-	return h.name + "|" + w.Pane
+	return h.name + "|" + w.Server + "|" + w.Pane
 }
 
 // tmuxKeyHost is the host's name in a tmuxKey.
 func tmuxKeyHost(k string) string {
+	k = k[:strings.LastIndex(k, "|")]
 	return k[:strings.LastIndex(k, "|")]
 }
 
@@ -80,13 +83,19 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 		// notification each, as its sessions do: until its own first state
 		// since connecting came (tmuxReady), its list is the one from before.
 		quiet := first || !a.tmuxReady[h.name]
-		// A list that failed is empty: it tells no window went.
+		// A list that failed is empty, from an older kerod: it tells no
+		// window went. Marks kept meanwhile harm nothing, as a new tmux
+		// server's windows have keys of their own.
 		listed[h.name] = len(h.tmux) > 0
 		inSessions := a.tmuxInSessions(h)
 		for _, w := range h.tmux {
 			k := tmuxKey(h, w)
 			live[k] = true
 			if w.Status == "" || inSessions[w.Pane] {
+				// No agent now, or the session's to tell of: the next agent
+				// in the window starts afresh, not from the last one's state.
+				delete(a.tmuxStatuses, k)
+				delete(a.tmuxUnread, k)
 				continue
 			}
 			prev, seen := a.tmuxStatuses[k]

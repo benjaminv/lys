@@ -43,7 +43,7 @@ func TestTmuxUnread(t *testing.T) {
 	// A window gone is forgotten.
 	h.tmux = h.tmux[1:]
 	a.notifyTmux(false)
-	if _, ok := a.tmuxStatuses["|%1"]; ok || len(a.tmuxStatuses) != 2 {
+	if _, ok := a.tmuxStatuses["||%1"]; ok || len(a.tmuxStatuses) != 2 {
 		t.Fatalf("statuses %v", a.tmuxStatuses)
 	}
 }
@@ -83,14 +83,14 @@ func TestTmuxUnreadKept(t *testing.T) {
 	h.tmux = ws
 	box := &host{name: "box"}
 	a.hosts = append(a.hosts, box)
-	a.tmuxUnread["box|%9"], a.tmuxStatuses["box|%9"] = true, proto.Idle
+	a.tmuxUnread["box||%9"], a.tmuxStatuses["box||%9"] = true, proto.Idle
 	a.notifyTmux(false)
-	if !a.tmuxUnread["box|%9"] {
+	if !a.tmuxUnread["box||%9"] {
 		t.Fatal("box, not connected, lost its mark")
 	}
 	a.hosts = a.hosts[:len(a.hosts)-1]
 	a.notifyTmux(false)
-	if _, ok := a.tmuxStatuses["box|%9"]; ok {
+	if _, ok := a.tmuxStatuses["box||%9"]; ok {
 		t.Fatal("box, removed, is remembered")
 	}
 }
@@ -122,7 +122,7 @@ func TestTmuxReconnectQuiet(t *testing.T) {
 	box.tmux[0].Status = proto.Idle
 	a.notifyTmux(false)
 	a.tmuxStateCame(box)
-	if !a.tmuxUnread["box|%1"] || !a.tmuxReady["box"] || len(told) != 0 {
+	if !a.tmuxUnread["box||%1"] || !a.tmuxReady["box"] || len(told) != 0 {
 		t.Fatalf("unread %v, ready %v, told %q", a.tmuxUnread, a.tmuxReady, told)
 	}
 	// Connected, a finish notifies.
@@ -150,5 +150,46 @@ func TestFooterCountsTmux(t *testing.T) {
 	}
 	if n := a.footerCount(footerDone, tmuxDone); n != 1 {
 		t.Errorf("done %d, want web", n)
+	}
+}
+
+// A window whose agent ended forgets its state: the next agent in it, once
+// idle, has not finished anything.
+func TestTmuxAgentGoneForgotten(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.set.NotifyDone, a.set.BounceDock = true, false
+	var told []string
+	a.tmuxNotice = func(title string) { told = append(told, title) }
+	h.tmux[0].Status, h.tmux[0].Agent = proto.Working, "claude"
+	a.notifyTmux(true)
+	a.tmuxStateCame(h)
+	h.tmux[0].Status, h.tmux[0].Agent = "", ""
+	a.notifyTmux(false)
+	h.tmux[0].Status, h.tmux[0].Agent = proto.Idle, "claude"
+	a.notifyTmux(false)
+	if len(told) != 0 || a.tmuxUnread[tmuxKey(h, h.tmux[0])] {
+		t.Fatalf("a new agent, idle, told %q, unread %v", told, a.tmuxUnread)
+	}
+}
+
+// A new tmux server starts its panes at %0 again: its windows take none
+// of the old server's marks, which go.
+func TestTmuxNewServerNoMarks(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.set.NotifyDone = false
+	for i := range h.tmux {
+		h.tmux[i].Server = "100-1"
+	}
+	h.tmux[0].Status, h.tmux[0].Agent = proto.Working, "claude"
+	a.notifyTmux(true)
+	h.tmux[0].Status = proto.Idle
+	a.notifyTmux(false)
+	old := tmuxKey(h, h.tmux[0])
+	if !a.tmuxUnread[old] {
+		t.Fatal("api is not unread")
+	}
+	h.tmux = []proto.TmuxWindow{{Session: "work", Index: 1, Name: "api", Pane: "%1", Server: "200-2", Status: proto.Idle, Agent: "claude"}}
+	if _, u := a.notifyTmux(false); u != 0 || a.tmuxUnread[old] {
+		t.Fatalf("unread %d, marks %v", u, a.tmuxUnread)
 	}
 }

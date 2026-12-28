@@ -176,8 +176,9 @@ type TmuxWindow struct {
 	Agent   string `json:"agent,omitempty"`
 	Status  Status `json:"status,omitempty"`
 	// Attached tells that a client shows the window's session.
-	Attached bool `json:"attached,omitempty"`
-	Panes    int  `json:"panes,omitempty"` // the window's panes
+	Attached bool   `json:"attached,omitempty"`
+	Panes    int    `json:"panes,omitempty"`  // the window's panes
+	Server   string `json:"server,omitempty"` // the tmux server's identity, as pid-start time
 
 }
 
