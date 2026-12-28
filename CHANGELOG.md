@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.4
+
+- Agents in tmux on machines with tmux 3.4, as Ubuntu 24.04 and
+  Raspberry Pi OS have, show whether they are working or need you.
+
 ## 2.0.3
 
 - A window running `claude agents` shows as working while one of its
