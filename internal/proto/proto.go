@@ -166,8 +166,8 @@ type TmuxWindow struct {
 	Session string `json:"session"`
 	Index   int    `json:"index"`
 	Name    string `json:"name,omitempty"` // the window's
-	// Named tells that someone named the window (tmux's automatic-rename
-	// is off for it), so its name stands over the agent's title.
+	// Named tells that the window was renamed in Lys, so its name stands
+	// over the agent's title.
 	Named   bool   `json:"named,omitempty"`
 	Pane    string `json:"pane"`            // tmux's id of the active pane, as %3
 	Title   string `json:"title,omitempty"` // the pane's, as the agent sets it

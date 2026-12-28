@@ -193,8 +193,9 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		if name == "" {
 			return errors.New("tmux.window: no name")
 		}
-		// A name such as -x is no option.
-		args = []string{"rename-window", "-t", p.Pane, "--", name}
+		// A name such as -x is no option. The mark tells the list the
+		// name was given here, to show over the agent's title.
+		args = []string{"rename-window", "-t", p.Pane, "--", name, ";", "set-option", "-w", "-t", p.Pane, "@lys_named", "1"}
 	case "close":
 		args = []string{"kill-window", "-t", p.Pane}
 	case "move":

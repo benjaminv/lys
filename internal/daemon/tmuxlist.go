@@ -25,7 +25,7 @@ const tmuxListEvery = 3 * time.Second
 // tmuxListFormat is a line a pane: tabs never appear in session names or
 // agents' titles, and the title, which may hold anything, is last.
 const tmuxListFormat = "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_active}\t" +
-	"#{session_attached}\t#{pane_current_command}\t#{pane_current_path}\t#{@lys_agent_state}\t#{automatic-rename}\t#{pane_title}"
+	"#{session_attached}\t#{pane_current_command}\t#{pane_current_path}\t#{@lys_agent_state}\t#{@lys_named}\t#{pane_title}"
 
 func (d *Daemon) tmuxLoop() {
 	t := time.NewTicker(tmuxListEvery)
@@ -237,9 +237,6 @@ func parseTmuxList(out string) ([]proto.TmuxWindow, map[string]string) {
 		}
 		seen[f[3]] = true
 		proc := f[6]
-		// A name tmux did not give: automatic-rename turned off by a
-		// rename, and not the program's own name, as with it off for all.
-		named := f[9] == "0" && f[2] != "" && f[2] != proc && !isVersion(f[2])
 		agent := detectAgent(proc, nil)
 		if agent == "" && isVersion(proc) {
 			// Claude Code's native build names its process by its version.
@@ -252,7 +249,7 @@ func parseTmuxList(out string) ([]proto.TmuxWindow, map[string]string) {
 			marks[f[3]] = f[8]
 		}
 		ws = append(ws, proto.TmuxWindow{
-			Session: f[0], Index: index, Name: f[2], Named: named && f[2] != agent, Pane: f[3], Attached: f[5] != "0",
+			Session: f[0], Index: index, Name: f[2], Named: f[9] == "1" && f[2] != "", Pane: f[3], Attached: f[5] != "0",
 			Process: proc, Dir: f[7], Agent: agent, Title: f[10], Panes: panes[f[0]+":"+f[1]],
 		})
 	}
