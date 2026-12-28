@@ -119,7 +119,9 @@ func probeTmux(clientPID int, args []string) (tmuxView, bool) {
 // places, which a service's PATH (launchd's /usr/bin:/bin:…) leaves out.
 func tmuxBinary(clientPID int, args []string) string {
 	if runtime.GOOS == "linux" {
-		if exe, err := os.Readlink("/proc/" + strconv.Itoa(clientPID) + "/exe"); err == nil {
+		// A tmux upgraded since the client started reads "… (deleted)":
+		// the new one is found as tmux.
+		if exe, err := os.Readlink("/proc/" + strconv.Itoa(clientPID) + "/exe"); err == nil && liveExe(exe) {
 			return exe
 		}
 	}
@@ -129,6 +131,12 @@ func tmuxBinary(clientPID int, args []string) string {
 		}
 	}
 	return shell.Tmux()
+}
+
+// liveExe reports whether a process's executable, as /proc tells it, is
+// there still.
+func liveExe(exe string) bool {
+	return !strings.HasSuffix(exe, " (deleted)")
 }
 
 // foregroundOf returns a process of the foreground job of the terminal

@@ -122,3 +122,9 @@ func TestTmuxShownWhileNoAppFollows(t *testing.T) {
 		t.Error("the view stands unasked after the app came")
 	}
 }
+
+func TestLiveExe(t *testing.T) {
+	if !liveExe("/usr/bin/tmux") || liveExe("/usr/bin/tmux (deleted)") {
+		t.Error("liveExe")
+	}
+}
