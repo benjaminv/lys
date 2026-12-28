@@ -637,6 +637,7 @@
   "hostRestartTitle": "{host} のサービスを再起動しますか？",
   "hostRestartDetail": "{host} のセッションは履歴とともに元の場所から再開し、実行中のプログラムは終了します。",
   "hostRestarting": "{host} のサービスを再起動中…",
+  "hostStaleBuildTip": "{host} のサービスは、インストールされているものより古い Lys {version} のビルドを実行しています: 新しいビルドを使うには再起動してください。",
   "hostStaleTip": "{host} のサービスはまだ Lys {was} を実行していますが、Lys {version} がインストールされています: 新しいバージョンを使うには再起動してください。",
   "hostNoSuchFile": "{host} に {path} はありません",
   "pasteNotAFile": "Lys がほかのマシンのペインにペーストできるのはファイルだけで、フォルダはできません: {name}",

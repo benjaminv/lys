@@ -6382,6 +6382,18 @@ func (msgs Messages) HostRestarting(host string) string {
 	return Catalog.Format(msgs.locale, "hostRestarting", map[string]any{"host": host})
 }
 
+// HostStaleBuildTip says "The service on {host} runs an older build of Lys {version} than the one installed there: restart it to run the new bu…"
+// in the language the app shows.
+func HostStaleBuildTip(host string, version string) string {
+	return In(i18n.Locale()).HostStaleBuildTip(host, version)
+}
+
+// HostStaleBuildTip says "The service on {host} runs an older build of Lys {version} than the one installed there: restart it to run the new bu…"
+// in the language of msgs.
+func (msgs Messages) HostStaleBuildTip(host string, version string) string {
+	return Catalog.Format(msgs.locale, "hostStaleBuildTip", map[string]any{"host": host, "version": version})
+}
+
 // HostStaleTip says "The service on {host} still runs Lys {was}, and Lys {version} is installed there: restart it to run the new version."
 // in the language the app shows.
 func HostStaleTip(host string, was string, version string) string {

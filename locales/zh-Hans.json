@@ -637,6 +637,7 @@
   "hostRestartTitle": "重启 {host} 上的服务？",
   "hostRestartDetail": "{host} 上的会话会在原处重新开始，保留历史，其中运行的程序会结束。",
   "hostRestarting": "正在重启 {host} 上的服务…",
+  "hostStaleBuildTip": "{host} 上的服务运行的 Lys {version} 构建比那里安装的旧：重启服务即可运行新构建。",
   "hostStaleTip": "{host} 上的服务仍在运行 Lys {was}，而那里已安装 Lys {version}：重启服务即可运行新版本。",
   "hostNoSuchFile": "{host} 上没有 {path}",
   "pasteNotAFile": "Lys 只能把文件粘贴到另一台机器的窗格中，不能粘贴文件夹：{name}",

@@ -123,7 +123,7 @@ func (a *App) hostState(c *ui.Context, pal *palette, h *host) {
 		}
 	case h.stale():
 		b := ui.ButtonBase(c.Key("restart")).Height(22).Padding(0, 7).Gap(5).Radius(11).AlignItems(ui.Center).
-			Label(locales.HostRestartAction(h.name)).Tooltip(locales.HostStaleTip(h.name, h.daemonApp, h.info.Kero))
+			Label(locales.HostRestartAction(h.name)).Tooltip(a.hostStaleTip(h))
 		if b.Hovered() {
 			b.Background(pal.rowHover)
 		}
@@ -538,4 +538,13 @@ func editorCommand(h *host, file string) []string {
 	}
 	return []string{"powershell.exe", "-NoProfile", "-Command",
 		`$e = if ($env:VISUAL) { $env:VISUAL } elseif ($env:EDITOR) { $env:EDITOR } else { 'edit' }; Invoke-Expression ($e + ' ' + ` + shell.PSQuote(shell.PSQuote(file)) + `)`}
+}
+
+// hostStaleTip says why a host's kerod wants restarting: an older version
+// than the one installed, or another build of it.
+func (a *App) hostStaleTip(h *host) string {
+	if h.rebuilt() {
+		return locales.HostStaleBuildTip(h.name, h.daemonApp)
+	}
+	return locales.HostStaleTip(h.name, h.daemonApp, h.info.Kero)
 }

@@ -1048,6 +1048,17 @@
       }
     }
   },
+  "hostStaleBuildTip": "The service on {host} runs an older build of Lys {version} than the one installed there: restart it to run the new build.",
+  "@hostStaleBuildTip": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "hostStaleTip": "The service on {host} still runs Lys {was}, and Lys {version} is installed there: restart it to run the new version.",
   "@hostStaleTip": {
     "placeholders": {

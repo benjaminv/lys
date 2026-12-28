@@ -45,6 +45,7 @@ type host struct {
 	errKind     error  // remote.ErrNotInstalled, remote.ErrAuth, else nil
 	daemonApp   string // the version of Kero kerod runs
 	daemonFP    string // what its code is made of (proto.Welcome.Build)
+	replaced    bool   // its executable was replaced since it started (proto.Welcome.Replaced)
 	info        proto.HostInfo
 	retries     int
 	gen         int    // connection attempts: the results of one another followed are dropped
@@ -156,10 +157,20 @@ func (h *host) stale() bool {
 	}
 	if h.remote() {
 		// Older than the bridge that answered, which a later update of the
-		// host leaves behind it, never ahead of it.
-		return h.info.Kero != "" && update.Compare(h.daemonApp, h.info.Kero) < 0
+		// host leaves behind it, never ahead of it; or replaced since, as
+		// by a build from source of the same version.
+		if h.info.Kero != "" && update.Compare(h.daemonApp, h.info.Kero) < 0 {
+			return true
+		}
+		return h.rebuilt()
 	}
 	return kerodStale(h.daemonApp, h.daemonFP)
+}
+
+// rebuilt reports whether a remote host's kerod said its executable was
+// replaced since it started, by a build its version tells nothing of.
+func (h *host) rebuilt() bool {
+	return h.remote() && h.replaced
 }
 
 // kero is the version of Kero on a remote host: kerod's, else the one
@@ -405,7 +416,7 @@ func (a *App) connected(h *host, gen int, rc *remote.Conn, cl *client.Client, er
 	h.newConnection()
 	h.cl, h.conn, h.err, h.errKind, h.retries = cl, connReady, "", nil, 0
 	h.kerod = kerodID(h, cl)
-	h.daemonApp, h.daemonFP = cl.Welcome.App, cl.Welcome.Build
+	h.daemonApp, h.daemonFP, h.replaced = cl.Welcome.App, cl.Welcome.Build, cl.Welcome.Replaced
 	if !h.remote() {
 		relaunchForKerod(h.daemonApp)
 	}
