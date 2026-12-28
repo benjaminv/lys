@@ -57,6 +57,11 @@ type Daemon struct {
 	subs       map[*controlConn]struct{}
 	// tmuxWindows is the host's tmux windows, as tmuxLoop last saw them.
 	tmuxWindows []proto.TmuxWindow
+	// tmuxSeq counts the lists begun, tmuxShown is the one tmuxWindows
+	// is: an older list never replaces a newer one.
+	tmuxSeq, tmuxShown uint64
+	// tmuxNow asks tmuxLoop for a list at once, as the first app comes.
+	tmuxNow chan struct{}
 	// forwards is how the port forwards stand (forwards.go).
 	forwards []proto.ForwardState
 	// watchers are the connections that follow the state and notices,
@@ -186,6 +191,7 @@ func Run(opts Options) error {
 	d := &Daemon{
 		dir: dir, exe: exe, opts: opts, started: time.Now(), log: lg,
 		subs:     map[*controlConn]struct{}{},
+		tmuxNow:  make(chan struct{}, 1),
 		watchers: map[*controlConn]struct{}{},
 		clients:  map[*proto.ClientInfo]struct{}{},
 		panes:    map[string]*pane{},

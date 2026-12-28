@@ -5,6 +5,8 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,72 +25,187 @@ import (
 // the state.
 const tmuxListEvery = 3 * time.Second
 
-// tmuxListFormat is a line a pane: tabs never appear in session names or
-// agents' titles, and the title, which may hold anything, is last.
-const tmuxListFormat = "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_active}\t" +
-	"#{session_attached}\t#{pane_current_command}\t#{pane_current_path}\t#{@lys_agent_state}\t#{@lys_named}\t#{pane_title}"
+// tmuxListFields are a pane's fields in a line of list-panes, parted by
+// a mark no field holds (shell.TmuxSep). The title, which may hold
+// anything, is last.
+var tmuxListFields = []string{
+	"#{session_name}", "#{window_index}", "#{window_name}", "#{pane_id}", "#{pane_active}",
+	"#{session_attached}", "#{pane_current_command}", "#{pane_current_path}", "#{@lys_agent_state}",
+	"#{@lys_named}", "#{@lys_view}", "#{window_id}", "#{pane_pid}", "#{pid}-#{start_time}", "#{pane_title}",
+}
+
+// The fields' places in a line.
+const (
+	tfSession = iota
+	tfIndex
+	tfName
+	tfPane
+	tfActive
+	tfAttached
+	tfCommand
+	tfDir
+	tfMark
+	tfNamed
+	tfView
+	tfWindow
+	tfPID
+	tfServer
+	tfTitle
+	tfCount
+)
 
 func (d *Daemon) tmuxLoop() {
 	t := time.NewTicker(tmuxListEvery)
 	defer t.Stop()
-	for range t.C {
+	var dropped time.Time
+	for {
+		select {
+		case <-t.C:
+		case <-d.tmuxNow:
+			// The first app came: it has the list at once.
+		}
 		d.mu.Lock()
 		following := len(d.subs) > 0
 		d.mu.Unlock()
 		if !following {
 			continue
 		}
-		ws := listTmux()
-		dropStaleLinked()
-		d.mu.Lock()
-		if !slices.Equal(ws, d.tmuxWindows) {
-			d.tmuxWindows = ws
-			d.mu.Unlock()
-			d.changed()
-			continue
+		d.refreshTmux()
+		// Views left without a client are few and wait a minute anyway:
+		// looking for them twice a minute is enough.
+		if time.Since(dropped) >= tmuxDropEvery {
+			dropped = time.Now()
+			dropStaleLinked()
 		}
-		d.mu.Unlock()
 	}
 }
 
-// listTmux lists the default server's windows, with their agents' status;
-// none without a server or tmux.
-func listTmux() []proto.TmuxWindow {
+// tmuxDropEvery is how often views no client shows are looked for.
+const tmuxDropEvery = 30 * time.Second
+
+// refreshTmux lists the windows anew and, should they have changed,
+// publishes them. A list that failed keeps the last; a list begun before
+// one already published is dropped, as older.
+func (d *Daemon) refreshTmux() {
+	d.mu.Lock()
+	d.tmuxSeq++
+	seq := d.tmuxSeq
+	prev := d.tmuxWindows
+	d.mu.Unlock()
+	ws, ok := listTmux(prev)
+	if !ok {
+		return
+	}
+	d.mu.Lock()
+	if seq < d.tmuxShown || slices.Equal(ws, d.tmuxWindows) {
+		d.mu.Unlock()
+		return
+	}
+	d.tmuxShown = seq
+	d.tmuxWindows = ws
+	d.mu.Unlock()
+	d.changed()
+}
+
+// listTmux lists the host server's windows, with their agents' status;
+// none without a server or tmux. ok is false when tmux did not answer, as
+// in time: prev, the last list, then stands.
+func listTmux(prev []proto.TmuxWindow) (ws []proto.TmuxWindow, ok bool) {
 	bin := tmuxBinary(0, nil)
 	if bin == "" {
-		return nil
+		return nil, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-panes", "-a", "-F", tmuxListFormat)...).Output()
+	sep := shell.TmuxSep()
+	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-panes", "-a", "-F", strings.Join(tmuxListFields, sep))...).Output()
 	if err != nil {
-		return nil
+		var ee *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &ee) && noTmuxServer(string(ee.Stderr)) {
+			return nil, true
+		}
+		return prev, false
 	}
-	ws, marks := parseTmuxList(string(out))
+	ws, panes := parseTmuxList(string(out), sep)
+	resolveAgents(ws, panes)
 	// The screens of the agents' panes, in one call, to tell their status.
-	mark := screenMark()
-	var args []string
+	var agents []string
 	for _, w := range ws {
-		if detect.Known(w.Agent) && marks[w.Pane] == "" {
-			if len(args) > 0 {
-				args = append(args, ";")
-			}
-			// tmux prints the pane's id itself: a format's % is strftime's.
-			args = append(args, "display-message", "-p", "-t", w.Pane, mark+"#{pane_id}", ";", "capture-pane", "-p", "-t", w.Pane)
+		if detect.Known(w.Agent) && agentMark(w, panes) == "" {
+			agents = append(agents, w.Pane)
 		}
 	}
-	screens := map[string]string{}
-	if len(args) > 0 {
-		if out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Output(); err == nil {
-			screens = splitScreens(string(out), mark)
-		}
-	}
+	screens := captureScreens(ctx, bin, agents)
 	for i := range ws {
 		w := &ws[i]
 		screen, seen := screens[w.Pane]
-		w.Status = tmuxStatus(marks[w.Pane], w.Agent, w.Title, screen, seen)
+		w.Status = tmuxStatus(agentMark(*w, panes), w.Agent, w.Title, screen, seen)
 	}
-	return ws
+	return ws, true
+}
+
+// captureScreens returns the screens of panes, in one call. tmux stops at
+// a pane closed since the list, and fails: the screens before it stand,
+// and the rest are taken as unseen.
+func captureScreens(ctx context.Context, bin string, panes []string) map[string]string {
+	if len(panes) == 0 {
+		return map[string]string{}
+	}
+	mark := screenMark()
+	var args []string
+	for _, p := range panes {
+		if len(args) > 0 {
+			args = append(args, ";")
+		}
+		// tmux prints the pane's id itself: a format's % is strftime's.
+		args = append(args, "display-message", "-p", "-t", p, mark+"#{pane_id}", ";", "capture-pane", "-p", "-t", p)
+	}
+	out, _ := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Output()
+	return splitScreens(string(out), mark)
+}
+
+// noTmuxServer reports whether tmux's error says no server runs, which
+// has no windows: not one that did not answer.
+func noTmuxServer(stderr string) bool {
+	return strings.Contains(stderr, "no server running") || strings.Contains(stderr, "error connecting to") ||
+		strings.Contains(stderr, "No such file or directory")
+}
+
+// tmuxPane is what the list tells of a window's active pane besides the
+// window: the hooks' mark of its agent's state, and its first process.
+type tmuxPane struct {
+	mark string
+	pid  int
+}
+
+// agentMark is the hooks' mark of the window's agent. A mark outlives an
+// agent that ended without the hooks' last word, as one that crashed: it
+// stands only while an agent runs.
+func agentMark(w proto.TmuxWindow, panes map[string]tmuxPane) string {
+	if w.Agent == "" {
+		return ""
+	}
+	return panes[w.Pane].mark
+}
+
+// runtimes run the scripts that are agents, as Gemini CLI's and pi's,
+// which tmux names by the runtime.
+var runtimes = map[string]bool{"node": true, "bun": true, "deno": true, "python": true, "python3": true}
+
+// resolveAgents names the program of the windows whose process is a
+// runtime by its script, as a pane run directly does, so that an agent
+// that is a script is known.
+func resolveAgents(ws []proto.TmuxWindow, panes map[string]tmuxPane) {
+	for i := range ws {
+		w := &ws[i]
+		if w.Agent != "" || !runtimes[w.Process] {
+			continue
+		}
+		if m := foregroundOf(panes[w.Pane].pid); m != 0 {
+			proc, agent, _ := nameProc(m)
+			w.Process, w.Agent = proc, agent
+		}
+	}
 }
 
 // tmuxStatus is a window's status: the mark of the Claude Code hooks Set
@@ -200,41 +317,40 @@ func splitScreens(out, mark string) map[string]string {
 }
 
 // parseTmuxList returns a window a line of list-panes' active panes, and
-// the hooks' marks of the panes. A window of grouped sessions shows once,
-// under the session the user made rather than a link Lys or Kero made to
+// what it tells of the panes. A window of grouped sessions shows once,
+// under the session the user made rather than a view Lys or Kero made of
 // it.
-func parseTmuxList(out string) ([]proto.TmuxWindow, map[string]string) {
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	linked := func(l string) bool {
-		name, _, _ := strings.Cut(l, "\t")
-		return isLinkedSession(name)
+func parseTmuxList(out, sep string) ([]proto.TmuxWindow, map[string]tmuxPane) {
+	var lines [][]string
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if f := strings.SplitN(line, sep, tfCount); len(f) == tfCount {
+			lines = append(lines, f)
+		}
 	}
-	ordered := append(slices.DeleteFunc(slices.Clone(lines), linked), slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return !linked(l) })...)
+	linked := func(f []string) bool { return f[tfView] != "" || isLinkedSession(f[tfSession]) }
+	ordered := append(slices.DeleteFunc(slices.Clone(lines), linked), slices.DeleteFunc(slices.Clone(lines), func(f []string) bool { return !linked(f) })...)
 	var ws []proto.TmuxWindow
-	marks := map[string]string{}
+	panes := map[string]tmuxPane{}
 	seen := map[string]bool{}
-	// The panes of each window, as session:index, of the sessions made
-	// first: a linked session's lines repeat them.
-	panes := map[string]int{}
+	// The panes of each window, by its id: a view's lines repeat them.
+	count := map[string]int{}
 	counted := map[string]bool{}
-	for _, line := range ordered {
-		f := strings.SplitN(line, "\t", 11)
-		if len(f) == 11 && !counted[f[3]] {
-			counted[f[3]] = true
-			panes[f[0]+":"+f[1]]++
+	for _, f := range ordered {
+		if !counted[f[tfPane]] {
+			counted[f[tfPane]] = true
+			count[f[tfWindow]]++
 		}
 	}
-	for _, line := range ordered {
-		f := strings.SplitN(line, "\t", 11)
-		if len(f) < 11 || f[4] != "1" {
+	for _, f := range ordered {
+		if f[tfActive] != "1" {
 			continue
 		}
-		index, err := strconv.Atoi(f[1])
-		if err != nil || seen[f[3]] {
+		index, err := strconv.Atoi(f[tfIndex])
+		if err != nil || seen[f[tfPane]] {
 			continue
 		}
-		seen[f[3]] = true
-		proc := f[6]
+		seen[f[tfPane]] = true
+		proc := f[tfCommand]
 		agent := detectAgent(proc, nil)
 		if agent == "" && isVersion(proc) {
 			// Claude Code's native build names its process by its version.
@@ -243,15 +359,15 @@ func parseTmuxList(out string) ([]proto.TmuxWindow, map[string]string) {
 		if agent != "" {
 			proc = agent
 		}
-		if f[8] != "" {
-			marks[f[3]] = f[8]
-		}
+		pid, _ := strconv.Atoi(f[tfPID])
+		panes[f[tfPane]] = tmuxPane{mark: f[tfMark], pid: pid}
 		ws = append(ws, proto.TmuxWindow{
-			Session: f[0], Index: index, Name: f[2], Named: f[9] == "1" && f[2] != "", Pane: f[3], Attached: f[5] != "0",
-			Process: proc, Dir: f[7], Agent: agent, Title: f[10], Panes: panes[f[0]+":"+f[1]],
+			Session: f[tfSession], Index: index, Name: f[tfName], Named: f[tfNamed] == "1" && f[tfName] != "", Pane: f[tfPane],
+			Attached: f[tfAttached] != "0", Process: proc, Dir: f[tfDir], Agent: agent, Title: f[tfTitle],
+			Panes: count[f[tfWindow]], Server: f[tfServer], Window: f[tfWindow],
 		})
 	}
-	return ws, marks
+	return ws, panes
 }
 
 // isLinkedSession reports whether a session is one Lys or Kero linked to

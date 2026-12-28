@@ -241,11 +241,7 @@ func (d *Daemon) runTmux(bin string, args []string) error {
 	if out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).CombinedOutput(); err != nil {
 		return fmt.Errorf("tmux: %s", strings.TrimSpace(string(out)))
 	}
-	ws := listTmux()
-	d.mu.Lock()
-	d.tmuxWindows = ws
-	d.mu.Unlock()
-	d.changed()
+	d.refreshTmux()
 	return nil
 }
 

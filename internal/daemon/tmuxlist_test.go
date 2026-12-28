@@ -12,14 +12,37 @@ import (
 	"kero/internal/shell"
 )
 
+// tmuxLine is a line of list-panes: the fields before the title as Lys
+// 2.0.4 read them, then the window's id, and the title.
+func tmuxLine(sep, view, window string, f ...string) string {
+	title := f[len(f)-1]
+	f = append(f[:len(f)-1:len(f)-1], view, window, "100", "1-2", title)
+	return strings.Join(f, sep) + "\n"
+}
+
 func TestParseTmuxList(t *testing.T) {
-	out := "work\t1\tzsh\t%1\t1\t1\t2.1.50\t/w\twaiting\t\t✳ Fix login\n" + // automatic-rename off: no mark
-		"work\t1\tzsh\t%2\t0\t1\tzsh\t/w\t\t\t\n" + // not the window's active pane
-		"work-lys-ab12\t1\tzsh\t%1\t1\t1\t2.1.50\t/w\twaiting\t\t✳ Fix login\n" + // a link: once
-		"web\t2\tvim\t%5\t1\t0\tvim\t/site\t\t\tvim title\n" +
-		"api\t1\tReview\t%7\t1\t0\t2.1.50\t/api\tworking\t1\t✳ Build\n" + // renamed in Lys
-		"docs\t1\tclaude\t%8\t1\t0\t2.1.50\t/docs\tidle\t\t✳ Docs\n"
-	ws, marks := parseTmuxList(out)
+	sep := shell.TmuxSep()
+	l := func(window string, f ...string) string { return tmuxLine(sep, "", window, f...) }
+	out := l("@1", "work", "1", "zsh", "%1", "1", "1", "2.1.50", "/w", "waiting", "", "✳ Fix login") + // automatic-rename off: no mark
+		l("@1", "work", "1", "zsh", "%2", "0", "1", "zsh", "/w", "", "", "") + // not the window's active pane
+		l("@1", "work-lys-ab12", "1", "zsh", "%1", "1", "1", "2.1.50", "/w", "waiting", "", "✳ Fix login") + // a link: once
+		tmuxLine(sep, "$0", "@1", "renamed", "1", "zsh", "%1", "1", "1", "2.1.50", "/w", "waiting", "", "✳ Fix login") + // a view by its mark: once
+		l("@2", "web", "2", "vim", "%5", "1", "0", "vim", "/si\tte", "", "", "vim\ttitle") + // tabs in a path and a title
+		l("@3", "api", "1", "Review", "%7", "1", "0", "2.1.50", "/api", "working", "1", "✳ Build") + // renamed in Lys
+		l("@4", "docs", "1", "claude", "%8", "1", "0", "2.1.50", "/docs", "idle", "", "✳ Docs") +
+		l("@5", "sh", "1", "zsh", "%9", "1", "0", "zsh", "/", "waiting", "", "") // the agent gone, its mark left
+	ws, panes := parseTmuxList(out, sep)
+	marks := map[string]string{}
+	for _, w := range ws {
+		marks[w.Pane] = agentMark(w, panes)
+	}
+	if len(ws) != 5 || marks["%9"] != "" {
+		t.Fatalf("windows = %+v", ws)
+	}
+	ws = ws[:4]
+	if ws[1].Dir != "/si\tte" || ws[1].Title != "vim\ttitle" || ws[0].Window != "@1" || ws[0].Server != "1-2" {
+		t.Errorf("web = %+v", ws[1])
+	}
 	if len(ws) != 4 || marks["%7"] != "working" || marks["%8"] != "idle" {
 		t.Fatalf("windows = %+v", ws)
 	}

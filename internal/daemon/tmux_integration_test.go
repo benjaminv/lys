@@ -4,7 +4,9 @@ package daemon
 
 import (
 	"crypto/rand"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,4 +224,88 @@ func TestForegroundOfAPaneStartedWithItsProgram(t *testing.T) {
 	if pid, _ := strconv.Atoi(sh); foregroundOf(pid) != 0 {
 		t.Errorf("a shell at its prompt has %d in front", foregroundOf(pid))
 	}
+}
+
+// The list tells agents and their status, by the hooks' mark or the
+// screen, a script's agent by its script, and keeps the screens before a
+// pane closed in between.
+func TestListTmux(t *testing.T) {
+	tmux := tmuxServer(t)
+	dir := t.TempDir()
+	// This test's program, named as agents are, sleeps (TestSleepProcess).
+	linkProgram(t, filepath.Join(dir, "claude"))
+	linkProgram(t, filepath.Join(dir, "node"))
+	sleep := " -test.run=^TestSleepProcess$"
+	agent := func(name, cmd string) string {
+		return tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-e", "LYS_TEST_SLEEP=1", "-s", name, cmd)
+	}
+	marked := agent("marked", filepath.Join(dir, "claude")+sleep)
+	plain := agent("plain", filepath.Join(dir, "claude")+sleep)
+	script := agent("script", filepath.Join(dir, "node")+sleep+" "+filepath.Join(dir, "gemini.js"))
+	shellPane := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "shell", "/bin/sh")
+	tmux("set-option", "-p", "-t", marked, "@lys_agent_state", "waiting")
+	tmux("set-option", "-p", "-t", shellPane, "@lys_agent_state", "waiting")
+	var ws []proto.TmuxWindow
+	byPane := map[string]proto.TmuxWindow{}
+	waitFor(t, func() bool {
+		var ok bool
+		ws, ok = listTmux(nil)
+		clear(byPane)
+		for _, w := range ws {
+			byPane[w.Pane] = w
+		}
+		return ok && byPane[marked].Agent == "claude" && byPane[plain].Agent == "claude" && byPane[script].Agent == "gemini"
+	})
+	if w := byPane[marked]; w.Status != proto.Waiting || w.Window == "" || w.Server == "" {
+		t.Errorf("marked = %+v", w)
+	}
+	if w := byPane[plain]; w.Status != proto.Idle {
+		t.Errorf("plain = %+v, want idle from its screen", w)
+	}
+	if w := byPane[shellPane]; w.Agent != "" || w.Status != "" {
+		t.Errorf("a shell's mark, its agent gone, stands: %+v", w)
+	}
+	tmux("send-keys", "-t", shellPane, "echo lys-screen-test", "Enter")
+	waitFor(t, func() bool {
+		return strings.Contains(captureScreens(t.Context(), shell.Tmux(), []string{shellPane})[shellPane], "lys-screen-test")
+	})
+	s := captureScreens(t.Context(), shell.Tmux(), []string{shellPane, "%999", plain})
+	if _, ok := s[shellPane]; !ok || !strings.Contains(s[shellPane], "lys-screen-test") {
+		t.Errorf("the screen before a closed pane is gone: %q", s)
+	}
+	if _, ok := s[plain]; ok {
+		t.Errorf("a screen after a closed pane: %q", s)
+	}
+
+	// A server that does not answer keeps the last list; none running has
+	// no windows.
+	prev := []proto.TmuxWindow{{Session: "x"}}
+	t.Setenv("LYS_TMUX_SERVER", "lys-test-none-"+strings.ToLower(rand.Text()[:8]))
+	if got, ok := listTmux(prev); !ok || got != nil {
+		t.Errorf("no server: %v %v", got, ok)
+	}
+}
+
+// linkProgram makes this test's program reachable as to: a link keeps
+// its name, as a symbolic one does not.
+func linkProgram(t *testing.T, to string) {
+	t.Helper()
+	if err := os.Link(os.Args[0], to); err != nil {
+		b, err := os.ReadFile(os.Args[0])
+		if err != nil {
+			t.Skip(err)
+		}
+		if err := os.WriteFile(to, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestSleepProcess is a program for the tests above, which sleeps.
+func TestSleepProcess(t *testing.T) {
+	if os.Getenv("LYS_TEST_SLEEP") != "1" {
+		return
+	}
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
 }
