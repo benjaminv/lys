@@ -230,7 +230,8 @@ func (s *pane) tmuxShown(now time.Time) (tmuxView, bool) {
 	if s.d != nil {
 		followed := s.d.tmuxFollowed.Load()
 		if followed == 0 {
-			fresh = tmuxIdleEvery + tmuxFresh
+			// One ask that fails, as on a busy machine, is not an end.
+			fresh = 2*tmuxIdleEvery + tmuxFresh
 		} else if t := time.UnixMilli(followed); t.After(since) {
 			since = t
 		}

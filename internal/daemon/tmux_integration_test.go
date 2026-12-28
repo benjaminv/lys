@@ -273,6 +273,10 @@ func TestListTmux(t *testing.T) {
 	if w := byPane[shellPane]; w.Agent != "" || w.Status != "" {
 		t.Errorf("a shell's mark, its agent gone, stands: %+v", w)
 	}
+	// And it is cleared, so that no program run there later takes it up.
+	if m := tmux("show-options", "-p", "-q", "-v", "-t", shellPane, "@lys_agent_state"); m != "" {
+		t.Errorf("a shell's mark, its agent gone, stays set: %q", m)
+	}
 	// A wrapper that runs the agent without exec keeps the mark.
 	wrapper := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "wrapper", "/bin/sh")
 	tmux("send-keys", "-t", wrapper, "sh -c 'sleep 30; true'", "Enter")

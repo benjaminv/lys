@@ -101,7 +101,7 @@ func TestIdleTmuxViews(t *testing.T) {
 }
 
 // While no app follows, a tmux client's server is asked slowly, and the
-// view stands till the next ask; once an app comes, it ages from then.
+// view stands over one ask that fails; once an app comes, it ages from then.
 func TestTmuxShownWhileNoAppFollows(t *testing.T) {
 	d := &Daemon{}
 	pn := &pane{d: d}
@@ -110,8 +110,11 @@ func TestTmuxShownWhileNoAppFollows(t *testing.T) {
 	if _, ok := pn.tmuxShown(now); !ok {
 		t.Error("the view went before the next slow ask")
 	}
-	if _, ok := pn.tmuxShown(now.Add(tmuxFresh + time.Second)); ok {
-		t.Error("the view stands past the slow ask")
+	if _, ok := pn.tmuxShown(now.Add(tmuxIdleEvery + time.Second)); !ok {
+		t.Error("the view went after one slow ask that failed")
+	}
+	if _, ok := pn.tmuxShown(now.Add(tmuxIdleEvery + tmuxFresh + time.Second)); ok {
+		t.Error("the view stands past two slow asks")
 	}
 	pn.tmuxAsked = now.Add(-tmuxEvery)
 	pn.followTmux(0, now)

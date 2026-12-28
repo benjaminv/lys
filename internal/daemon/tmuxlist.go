@@ -142,10 +142,24 @@ func listTmux(prev []proto.TmuxWindow) (ws []proto.TmuxWindow, ok bool) {
 		}
 	}
 	screens := captureScreens(ctx, bin, agents)
+	var stale []string
 	for i := range ws {
 		w := &ws[i]
 		screen, seen := screens[w.Pane]
-		w.Status = tmuxStatus(agentMark(*w, panes), w.Agent, w.Title, screen, seen)
+		mark := agentMark(*w, panes)
+		if mark == "" && panes[w.Pane].mark != "" {
+			// The agent ended without the hooks' last word, and the pane is
+			// at its shell: the mark goes, so that no program run there
+			// later takes it up.
+			if len(stale) > 0 {
+				stale = append(stale, ";")
+			}
+			stale = append(stale, "set-option", "-p", "-u", "-t", w.Pane, "@lys_agent_state")
+		}
+		w.Status = tmuxStatus(mark, w.Agent, w.Title, screen, seen)
+	}
+	if len(stale) > 0 {
+		tmuxCommand(ctx, bin, append(hostTmux(), stale...)...).Run()
 	}
 	return ws, true
 }
