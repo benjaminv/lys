@@ -184,6 +184,20 @@ func (a *App) paletteItems() []paletteItem {
 				run: func() { delete(a.prefs.Collapsed, s.Project); a.selectSession(id) }})
 		}
 	}
+	// The hosts' tmux windows, as the sidebar lists them: the session an
+	// item stands for gives the row its status.
+	for _, it := range a.sideItems(false) {
+		if it.id != "" {
+			continue
+		}
+		h, w := it.h, it.w
+		detail := w.Session + ":" + itoa(w.Index)
+		if h.remote() {
+			detail = h.name + " · " + detail
+		}
+		items = append(items, paletteItem{session: &proto.Session{Status: w.Status, Unread: a.tmuxUnread[tmuxKey(h, w)]}, title: tmuxName(w),
+			detail: detail + " · " + h.shortDir(w.Dir), words: "tmux", run: func() { a.revealTmux(h, w); a.showTmux(h, w) }})
+	}
 	var cmds []paletteItem
 	// Commands are found by their English names too, in any language.
 	en := locales.In("en")
@@ -469,10 +483,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	keys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, k := range keys {
 		if c.Shortcut(ui.Cmd, k) {
-			ids := a.visibleOrder()
-			if i < len(ids) {
-				a.selectSession(ids[i])
-			}
+			a.selectNumber(i)
 		}
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyTab) {

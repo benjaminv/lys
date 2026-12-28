@@ -174,23 +174,9 @@ func (a *App) showTmuxNotification(h *host, w proto.TmuxWindow, k, title, body s
 	go n.Show()
 }
 
-// tmuxShown is a tmux window of a host's, as the footer counts it.
-type tmuxShown struct {
-	h *host
-	w proto.TmuxWindow
-}
-
-// tmuxMatching is the agents' windows of the hosts the app reaches that
-// want takes, given whether each is unread; not those the user's own
-// sessions show, which count as sessions.
-func (a *App) tmuxMatching(want func(w proto.TmuxWindow, unread bool) bool) []tmuxShown {
-	var out []tmuxShown
-	a.tmuxEach(want, func(h *host, w proto.TmuxWindow) { out = append(out, tmuxShown{h, w}) })
-	return out
-}
-
-// tmuxEach calls fn with each window tmuxMatching would list, without the
-// list: the footer counts them each frame.
+// tmuxEach calls fn with each agent's window of the hosts the app reaches
+// that want takes, given whether it is unread; not those the user's own
+// sessions show, which count as sessions. The footer counts them.
 func (a *App) tmuxEach(want func(w proto.TmuxWindow, unread bool) bool, fn func(*host, proto.TmuxWindow)) {
 	for _, h := range a.hosts {
 		if h.remote() && h.conn != connReady {
@@ -204,26 +190,4 @@ func (a *App) tmuxEach(want func(w proto.TmuxWindow, unread bool) bool, fn func(
 			fn(h, w)
 		}
 	}
-}
-
-// jumpToTmux shows the next of the windows want takes after the one last
-// shown so, and reports whether there was one.
-func (a *App) jumpToTmux(key string, want func(w proto.TmuxWindow, unread bool) bool) bool {
-	ws := a.tmuxMatching(want)
-	if len(ws) == 0 {
-		return false
-	}
-	if a.tmuxJump == nil {
-		a.tmuxJump = map[string]string{}
-	}
-	i := 0
-	for j, x := range ws {
-		if tmuxKey(x.h, x.w) == a.tmuxJump[key] {
-			i = (j + 1) % len(ws)
-			break
-		}
-	}
-	a.tmuxJump[key] = tmuxKey(ws[i].h, ws[i].w)
-	a.showTmux(ws[i].h, ws[i].w)
-	return true
 }

@@ -144,10 +144,9 @@ type App struct {
 	// The same for tmux windows, by tmuxKey, and those finished unseen.
 	tmuxStatuses map[string]proto.Status
 	tmuxUnread   map[string]bool
-	// The window each footer chip last went to, to go to the next.
-	tmuxJump   map[string]string
-	tmuxReady  map[string]bool    // the hosts whose first state since connecting came (setState)
-	tmuxNotice func(title string) // for tests: takes the notifications instead
+	tmuxReady    map[string]bool               // the hosts whose first state since connecting came (setState)
+	tmuxNotice   func(title string)            // for tests: takes the notifications instead
+	tmuxShowFn   func(*host, proto.TmuxWindow) // for tests: takes showTmux's windows instead
 	// idleTime tells how long the user has not used the machine's keyboard
 	// or mouse (mygo.Power.IdleTime), 0 when the system does not tell; nil
 	// in tests.
@@ -1527,7 +1526,8 @@ func (a *App) closeSession(id string, ask bool) {
 		a.askCloseWorktree(id)
 		return
 	}
-	if ask && a.set.ConfirmClose && busy(s) {
+	// A view of a tmux window ends tmux's client, not what runs in tmux.
+	if ask && a.set.ConfirmClose && busy(s) && !a.tmuxHidden(a.hostOf(id), s) {
 		name := s.DisplayName(a.set.SessionName)
 		a.confirm = &confirmation{
 			open:    true,
@@ -1549,19 +1549,20 @@ func (a *App) endSession(id string, p proto.CloseParams) {
 		return
 	}
 	h := a.hostOf(id)
+	// The next row takes its place, else the one before: a session, or a
+	// tmux window, as when the session was the view of one.
+	var next *sideItem
 	if id == a.selected {
-		// The next session takes its place, else the one before.
-		ids := a.visibleOrder()
-		i := slices.Index(ids, id)
-		next := ""
-		if i >= 0 && i+1 < len(ids) {
-			next = ids[i+1]
+		items := a.sideItems(true)
+		if i := a.sideIndex(items); i >= 0 && i+1 < len(items) {
+			next = &items[i+1]
 		} else if i > 0 {
-			next = ids[i-1]
+			next = &items[i-1]
 		}
-		a.selected = next
-		if next != "" {
-			a.selectSession(next)
+		a.selected = ""
+		if next != nil && next.id != "" {
+			a.selected = next.id
+			a.selectSession(next.id)
 		}
 	}
 	for _, p := range s.Panes {
@@ -1569,6 +1570,10 @@ func (a *App) endSession(id string, p proto.CloseParams) {
 	}
 	a.st.Sessions = slices.DeleteFunc(a.st.Sessions, func(x proto.Session) bool { return x.ID == id })
 	a.callOn(h, "close", p, nil)
+	// Shown once the session is gone, so that no view of it shows it.
+	if next != nil && next.id == "" {
+		a.showTmux(next.h, next.w)
+	}
 }
 
 // closeAllSessions closes every session of a group, leaving its
@@ -1638,42 +1643,6 @@ func (a *App) moveSession(id, project string) {
 	a.call(id, "move", proto.MoveParams{ID: id, Project: project, Index: -1}, nil)
 }
 
-func (a *App) selectOffset(d int) {
-	ids := a.visibleOrder()
-	if len(ids) == 0 {
-		return
-	}
-	i := slices.Index(ids, a.selected)
-	if i < 0 {
-		i = 0
-	} else {
-		i = (i + d + len(ids)) % len(ids)
-	}
-	a.selectSession(ids[i])
-}
-
-// jumpTo goes to the next session that want takes, after the one shown,
-// in the sidebar's order, opening its project, and reports whether there
-// was one.
-func (a *App) jumpTo(want func(*proto.Session) bool) bool {
-	var ids []string
-	for _, g := range a.groups() {
-		for _, s := range g.sessions {
-			ids = append(ids, s.ID)
-		}
-	}
-	i := slices.Index(ids, a.selected)
-	for k := 1; k <= len(ids); k++ {
-		id := ids[(i+k+len(ids))%len(ids)]
-		if s := a.session(id); s != nil && id != a.selected && want(s) {
-			delete(a.prefs.Collapsed, a.groupKey(s))
-			a.selectSession(id)
-			return true
-		}
-	}
-	return false
-}
-
 // groupKey is what the collapse of the group the session is in is
 // remembered by: its project's id, and for a remote host's sessions of no
 // project, its host's.
@@ -1691,10 +1660,8 @@ func (a *App) groupKey(s *proto.Session) string {
 // jumpToAttention goes to the next session that needs the user, after the
 // one shown, else to the next with something unseen.
 func (a *App) jumpToAttention() {
-	if a.jumpTo(func(s *proto.Session) bool { return s.Status == proto.Waiting }) ||
-		a.jumpToTmux("waiting", tmuxWaiting) ||
-		a.jumpTo(func(s *proto.Session) bool { return s.Unread }) ||
-		a.jumpToTmux("unread", func(_ proto.TmuxWindow, unread bool) bool { return unread }) {
+	if a.jumpTo(footerWaiting, tmuxWaiting) ||
+		a.jumpTo(func(s *proto.Session) bool { return s.Unread }, func(_ proto.TmuxWindow, unread bool) bool { return unread }) {
 		return
 	}
 	a.toast(locales.ToastNothingNeedsYou())

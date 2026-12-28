@@ -930,9 +930,7 @@ func (a *App) footerChip(c *ui.Context, pal *palette, st proto.Status, unread bo
 	if b.Clicked() {
 		if jump == nil {
 			jump = func() {
-				if !a.jumpTo(is) {
-					a.jumpToTmux(string(st), tmux)
-				}
+				a.jumpTo(is, tmux)
 			}
 		}
 		jump()

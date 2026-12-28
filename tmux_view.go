@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"kero/internal/actions"
 	"kero/internal/proto"
 	"kero/locales"
 
@@ -38,7 +40,7 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		if a.prefs.TmuxHidden[h.name+":"+g[0].Session] {
 			hidden = append(hidden, g)
 		} else {
-			a.tmuxGroup(c, pal, h, g, shown, *gi)
+			a.tmuxGroup(c, pal, h, g, shown, *gi, n)
 			*gi++
 		}
 	}
@@ -65,7 +67,7 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		return
 	}
 	for _, ws := range hidden {
-		a.tmuxGroup(c, pal, h, ws, shown, *gi)
+		a.tmuxGroup(c, pal, h, ws, shown, *gi, n)
 		*gi++
 	}
 }
@@ -96,7 +98,7 @@ func (a *App) tmuxShown(h *host) string {
 	return ""
 }
 
-func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, gi int) {
+func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, gi int, n *int) {
 	session := ws[0].Session
 	key := "tmux:" + h.name + ":" + session
 	top := float32(18)
@@ -122,14 +124,14 @@ func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWin
 	moving := a.tmuxMv.host == h && a.tmuxMv.session == session
 	grp.Opacity(grp.Animate("moving", 1-0.6*b2f(moving), 120*time.Millisecond))
 	grp.Children(func() {
-		a.tmuxGroupBody(c, pal, h, ws, shown, top, inset, key)
+		a.tmuxGroupBody(c, pal, h, ws, shown, top, inset, key, n)
 		if m := a.tmuxMvShown; m.host == h && m.session != "" && m.target == session {
 			tmuxLine(c, pal, m.before)
 		}
 	})
 }
 
-func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, top, inset float32, key string) {
+func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, top, inset float32, key string, n *int) {
 	session := ws[0].Session
 	collapsed := a.prefs.Collapsed[key]
 	hdr := ui.Row(c.Key("tmux-"+key)).Height(28).Margin(top, 0, 3, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
@@ -276,11 +278,14 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 		return
 	}
 	for _, w := range ws {
-		a.tmuxRow(c, pal, h, w, w.Pane == shown)
+		a.tmuxRow(c, pal, h, w, w.Pane == shown, n)
 	}
 }
 
-func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, selected bool) {
+func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, selected bool, n *int) {
+	// Numbered as sessions are, for ⌘1–9 (sideItems).
+	*n++
+	index := *n
 	detailed := a.set.SidebarRows != "compact"
 	height := float32(rowH)
 	if detailed {
@@ -420,6 +425,10 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 			ui.Text(c, tmuxName(w)).FontSize(13.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(pal.text)
 		}
 		status := func() {
+			if c.Modifiers() == ui.Cmd && index <= 9 {
+				ui.Text(c, actions.Glyphs(fmt.Sprintf("CmdOrCtrl+%d", index))).FontSize(12).TextColor(pal.textMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+				return
+			}
 			ui.Box(c.Key("trailing")).Size(20, 20).Shrink(0).Center().Children(func() {
 				if w.Status != "" {
 					statusIcon(c, pal, w.Status, a.tmuxUnread[tmuxKey(h, w)], 15)
@@ -447,6 +456,10 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 // one if it shows the host's tmux, else one a click started, else a new
 // one (kerod's tmux.show).
 func (a *App) showTmux(h *host, w proto.TmuxWindow) {
+	if a.tmuxShowFn != nil {
+		a.tmuxShowFn(h, w)
+		return
+	}
 	cl := h.cl
 	if h.remote() && h.conn != connReady {
 		a.toast(locales.ToastTmuxHostOffline(h.label()))
