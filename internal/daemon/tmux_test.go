@@ -100,19 +100,28 @@ func TestIdleTmuxViews(t *testing.T) {
 	}
 }
 
-// While no app follows, a tmux client's server is not asked, and the last
-// view stands; once one comes, it ages from then.
+// While no app follows, a tmux client's server is asked slowly, and the
+// view stands till the next ask; once an app comes, it ages from then.
 func TestTmuxShownWhileNoAppFollows(t *testing.T) {
 	d := &Daemon{}
 	pn := &pane{d: d}
 	now := time.Now()
-	pn.tmux.at = now.Add(-time.Hour)
+	pn.tmux.at = now.Add(-tmuxIdleEvery)
 	if _, ok := pn.tmuxShown(now); !ok {
-		t.Error("the last view went while no app follows")
+		t.Error("the view went before the next slow ask")
 	}
-	pn.followTmux(1, now)
+	if _, ok := pn.tmuxShown(now.Add(tmuxFresh + time.Second)); ok {
+		t.Error("the view stands past the slow ask")
+	}
+	pn.tmuxAsked = now.Add(-tmuxEvery)
+	pn.followTmux(0, now)
 	if pn.tmuxAsking {
-		t.Error("asked tmux while no app follows")
+		t.Error("asked tmux at the app's pace while no app follows")
+	}
+	pn.tmuxAsked = now.Add(-tmuxIdleEvery)
+	pn.followTmux(0, now)
+	if !pn.tmuxAsking {
+		t.Error("never asked tmux while no app follows")
 	}
 	d.tmuxFollowed.Store(now.UnixMilli())
 	if _, ok := pn.tmuxShown(now.Add(time.Second)); !ok {
