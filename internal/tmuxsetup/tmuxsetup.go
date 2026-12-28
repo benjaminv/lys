@@ -28,7 +28,7 @@ var files embed.FS
 // says when one is older: set it anew with every change, and add the
 // checksums (cksum) of the scripts it replaces to files/known-copies, as
 // copies installed before 2.0.5 carry their install time.
-var Snapshot = time.Unix(1798453481, 0)
+var Snapshot = time.Unix(1798453797, 0)
 
 // Item is a line of the script's report: a piece, its state (ok,
 // missing, needed, done, error, …) and what to say of it.
