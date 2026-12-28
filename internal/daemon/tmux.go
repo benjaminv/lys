@@ -162,10 +162,11 @@ func (s *pane) followTmux(member int, now time.Time) {
 			s.tmuxKept = ""
 			return
 		}
-		if v.session != s.tmuxKept && isLysLinked(v.session) {
-			// A session Lys linked to show a window: tmux deletes it once
-			// no client shows it, set now that this one does (set before
-			// a client attached, tmux would delete it at once).
+		if v.session != s.tmuxKept {
+			// A view Lys made to show a window: tmux deletes it once no
+			// client shows it, set now that this one does (set before a
+			// client attached, tmux would delete it at once). keepLinked
+			// leaves a session that is no view alone.
 			s.tmuxKept = v.session
 			go keepLinked(v.bin, v.socket, v.session)
 		}

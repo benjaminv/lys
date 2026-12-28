@@ -28,6 +28,7 @@ func tmuxAttach(args []string) error {
 	if bin == "" {
 		return errors.New("tmux is not installed")
 	}
+	a.window = tmuxPaneWindow(bin, a.socket, a.pane)
 	view, err := makeTmuxView(bin, a.socket, a.session)
 	if err != nil {
 		return err
@@ -40,6 +41,7 @@ type tmuxAttachArgs struct {
 	socket               []string
 	style                string
 	session, index, pane string
+	window               string // the pane's window's id, when known
 }
 
 func parseTmuxAttach(args []string) (tmuxAttachArgs, error) {
@@ -60,37 +62,49 @@ func parseTmuxAttach(args []string) (tmuxAttachArgs, error) {
 	return a, nil
 }
 
-// makeTmuxView makes the view of session, by the first name free: another
-// view made at the same moment may take the one this read as free, and
-// this takes the next.
+// makeTmuxView makes the view of session.
 func makeTmuxView(bin string, socket []string, session string) (string, error) {
-	taken := shell.TmuxSessions(bin, socket)
-	for range 20 {
-		view := shell.TmuxLinked(session, taken)
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		// tmux stops at a failed command: without has-session, new-session
-		// -t on a session gone makes a new, empty group of the name.
-		args := append(append([]string{"-u"}, socket...), "has-session", "-t", "="+session,
-			";", "new-session", "-d", "-t", "="+session, "-s", view)
-		out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
-		cancel()
-		if err == nil {
-			return view, nil
-		}
-		if !strings.Contains(string(out), "duplicate session") {
-			return "", errors.New(strings.TrimSpace(string(out)))
-		}
-		taken = append(taken, view)
+	sessions, err := shell.TmuxSessions(bin, socket)
+	if err != nil {
+		return "", errors.New("tmux: no session " + session)
 	}
-	return "", errors.New("no free name for a view of " + session)
+	base, ok := shell.FindTmuxSession(sessions, session)
+	if !ok {
+		return "", errors.New("tmux: no session " + session)
+	}
+	run := func(args []string) ([]byte, error) { return runTmux(bin, socket, args) }
+	return shell.TmuxMakeView(run, sessions, base, func(string) []string { return nil })
+}
+
+func runTmux(bin string, socket, args []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, bin, append(append([]string{"-u"}, socket...), args...)...).CombinedOutput()
+}
+
+// tmuxPaneWindow returns the id (@n) of the window of pane, "" when it
+// cannot tell: an index read a while ago may name another window now.
+func tmuxPaneWindow(bin string, socket []string, pane string) string {
+	if pane == "" {
+		return ""
+	}
+	out, err := runTmux(bin, socket, []string{"display-message", "-p", "-t", pane, "#{window_id}"})
+	if id := strings.TrimSpace(string(out)); err == nil && strings.HasPrefix(id, "@") {
+		return id
+	}
+	return ""
 }
 
 // tmuxAttachArgv is tmux's command line that attaches to view, a's window
 // and pane selected, and its bar coloured.
 func tmuxAttachArgv(a tmuxAttachArgs, view string) []string {
 	argv := append([]string{"tmux"}, a.socket...)
+	window := a.index
+	if a.window != "" {
+		window = a.window
+	}
 	argv = append(argv, "attach-session", "-t", "="+view,
-		";", "select-window", "-t", "="+view+":"+a.index)
+		";", "select-window", "-t", "="+view+":"+window)
 	if a.pane != "" {
 		argv = append(argv, ";", "select-pane", "-t", a.pane)
 	}

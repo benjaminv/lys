@@ -12,6 +12,7 @@ import (
 
 	"kero/internal/detect"
 	"kero/internal/proto"
+	"kero/internal/shell"
 )
 
 // The host's tmux windows go in the state, with the agent each runs and
@@ -127,44 +128,41 @@ func dropStaleLinked() {
 	if bin == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{session_created}\t#{session_group}")...).Output()
+	sessions, err := shell.TmuxSessions(bin, hostTmux())
 	if err != nil {
 		return
 	}
-	for _, name := range staleLinked(string(out), time.Now()) {
-		tmuxCommand(ctx, bin, append(hostTmux(), "kill-session", "-t", "="+name)...).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var args []string
+	for _, name := range staleLinked(sessions, time.Now()) {
+		if args != nil {
+			args = append(args, ";")
+		}
+		args = append(args, "kill-session", "-t", shell.TmuxArg("="+name))
+	}
+	if args != nil {
+		tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Run()
 	}
 }
 
-// staleLinked returns the sessions of list-sessions' lines to delete.
-func staleLinked(out string, now time.Time) []string {
-	var lines [][]string
-	groups := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) != 4 {
-			continue
-		}
-		lines = append(lines, f)
-		groups[f[0]] = f[3]
-	}
+// staleLinked returns the sessions to delete.
+func staleLinked(sessions []shell.TmuxSession, now time.Time) []string {
 	// The groups with a session other than Lys's views: killing the last of
 	// a group would kill its windows.
 	held := map[string]bool{}
-	for _, f := range lines {
-		if !isLysView(f[0], groups) && f[3] != "" {
-			held[f[3]] = true
+	for _, s := range sessions {
+		if s.Group != "" && !isLysView(s.Name, sessions) {
+			held[s.Group] = true
 		}
 	}
 	var names []string
-	for _, f := range lines {
-		if f[1] != "0" || !isLysView(f[0], groups) || !held[f[3]] {
+	for _, s := range sessions {
+		if s.Attached != 0 || !held[s.Group] || !isLysView(s.Name, sessions) {
 			continue
 		}
-		if created, err := strconv.ParseInt(f[2], 10, 64); err == nil && now.Sub(time.Unix(created, 0)) > time.Minute {
-			names = append(names, f[0])
+		if now.Sub(time.Unix(s.Created, 0)) > time.Minute {
+			names = append(names, s.Name)
 		}
 	}
 	return names

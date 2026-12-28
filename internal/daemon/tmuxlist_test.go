@@ -3,11 +3,13 @@
 package daemon
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"kero/internal/proto"
+	"kero/internal/shell"
 )
 
 func TestParseTmuxList(t *testing.T) {
@@ -59,27 +61,6 @@ func TestIsLinkedSession(t *testing.T) {
 	}
 }
 
-func TestIsLinkedTo(t *testing.T) {
-	for _, c := range []struct {
-		name, session string
-		want          bool
-	}{
-		{"work-lys-ab12", "work", true},
-		{"work-kero-0f3a", "work", true},
-		{"work-lys-ab12", "wor", false},
-		{"my-work-lys-ab12", "work", false},
-		{"work", "work", false},
-		{"work-lys", "work", true},
-		{"work-lys-2", "work", true},
-		{"work-lys", "wor", false},
-		{"work-lys-2", "work-lys", false},
-	} {
-		if got := isLinkedTo(c.name, c.session); got != c.want {
-			t.Errorf("isLinkedTo(%q, %q) = %v", c.name, c.session, got)
-		}
-	}
-}
-
 // zsh takes =work for the path of a program named work.
 func TestShellQuoteLeadingEquals(t *testing.T) {
 	if got := shellQuote("zsh", "=work"); got != "'=work'" {
@@ -122,7 +103,35 @@ func TestStaleLinked(t *testing.T) {
 		"new\t1\t100\tnew\n" +
 		"mine-lys\t0\t100\tmine\n" + // a session of the user's, grouped by hand
 		"other\t1\t100\tmine\n" // with another: stays
-	if got := staleLinked(out, now); len(got) != 2 || got[0] != "work-lys-ab12" || got[1] != "new-lys" {
+	if got := staleLinked(testSessions(out), now); len(got) != 2 || got[0] != "work-lys-ab12" || got[1] != "new-lys" {
+		t.Errorf("staleLinked = %q", got)
+	}
+}
+
+// testSessions reads lines of name, attached, created, group and, if
+// any, the view mark.
+func testSessions(out string) []shell.TmuxSession {
+	var ss []shell.TmuxSession
+	for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, "\t")
+		s := shell.TmuxSession{Name: f[0], Group: f[3], ID: "$" + strconv.Itoa(i)}
+		s.Attached, _ = strconv.Atoi(f[1])
+		s.Created, _ = strconv.ParseInt(f[2], 10, 64)
+		if len(f) > 4 {
+			s.View = f[4]
+		}
+		ss = append(ss, s)
+	}
+	return ss
+}
+
+// A view is known by its mark, whatever its name.
+func TestStaleLinkedByMark(t *testing.T) {
+	now := time.Unix(10000, 0)
+	out := "work\t1\t100\tg\n" + // $0
+		"renamed\t0\t100\tg\t$0\n" + // a view, by its mark: goes
+		"other-lys\t0\t100\tg\n" // named as a view but no view of other's: stays
+	if got := staleLinked(testSessions(out), now); len(got) != 1 || got[0] != "renamed" {
 		t.Errorf("staleLinked = %q", got)
 	}
 }
@@ -142,11 +151,16 @@ func TestIsLysView(t *testing.T) {
 		"board": "cto", "board-lys": "cto", "board-lys-2": "cto", "board-lys-ab12": "cto",
 		"notes-lys": "", "notes": "", "web-lys": "web-lys", "x-lys": "x",
 	}
+	var ss []shell.TmuxSession
+	for n, g := range groups {
+		ss = append(ss, shell.TmuxSession{Name: n, Group: g})
+	}
+	ss = append(ss, shell.TmuxSession{Name: "marked", Group: "cto", View: "$1"})
 	for name, want := range map[string]bool{
-		"board-lys": true, "board-lys-2": true, "board-lys-ab12": true,
+		"board-lys": true, "board-lys-2": true, "board-lys-ab12": true, "marked": true,
 		"notes-lys": false, "web-lys": false, "x-lys": false, "board": false,
 	} {
-		if got := isLysView(name, groups); got != want {
+		if got := isLysView(name, ss); got != want {
 			t.Errorf("isLysView(%q) = %v", name, got)
 		}
 	}
