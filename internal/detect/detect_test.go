@@ -53,6 +53,11 @@ func TestClaude(t *testing.T) {
 		{"agents, one busy and chosen", Input{Screen: strings.Replace(screen(t, "claude-agents.txt"), "  ✻ api", "❯ ✻ api", 1), Title: "claude agents"}, Working},
 		{"agents, a row open", Input{Screen: strings.Replace(screen(t, "claude-agents.txt"), "enter to resume · space to reply · ctrl+x to remove", "enter to collapse", 1), Title: "claude agents"}, Working},
 		{"agents, none busy", Input{Screen: strings.Replace(screen(t, "claude-agents.txt"), "✻", "∙", 1), Title: "claude agents"}, Idle},
+		{"agents, a row open and the input typed in", Input{Screen: strings.Replace(strings.Replace(screen(t, "claude-agents.txt"), "enter to resume · space to reply · ctrl+x to remove", "enter to collapse", 1), "❯ describe a task for a new session", "❯ fix the", 1), Title: "claude agents"}, Working},
+		{"agents, footer wrapped at a dot", Input{Screen: strings.Replace(strings.Replace(screen(t, "claude-agents.txt"), "✻", "∙", 1), " · ctrl+x", "\n  · ctrl+x", 1), Title: "claude agents"}, Idle},
+		// A conversation quoting the dashboard's words keeps its own state.
+		{"quoting the dashboard, idle", Input{Screen: strings.Replace(screen(t, "claude-idle.txt"), "\n", "\n❯ describe a task for a new session\nenter to resume · space to reply\n✻ Worked for 2m 3s\n", 1), Title: "✳ Claude Code"}, Idle},
+		{"quoting the dashboard, asking to run a command", Input{Screen: strings.Replace(screen(t, "claude-blocked.txt"), "\n", "\n❯ describe a task for a new session\nenter to resume · space to reply\n✻ Worked for 2m 3s\n", 1), Title: "✳ Probe"}, Blocked},
 		// A finished turn's summary outside the dashboard stays idle.
 		{"turn summary", Input{Screen: strings.Replace(screen(t, "claude-idle.txt"), "\n", "\n✻ Worked for 2m 3s\n", 1), Title: "✳ Claude Code"}, Idle},
 	}
