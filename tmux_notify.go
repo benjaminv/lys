@@ -71,6 +71,9 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 	if a.tmuxStatuses == nil {
 		a.tmuxStatuses, a.tmuxUnread = map[string]proto.Status{}, map[string]bool{}
 	}
+	if a.tmuxBlank == nil {
+		a.tmuxBlank = map[string]bool{}
+	}
 	live, listed := map[string]bool{}, map[string]bool{}
 	for _, h := range a.hosts {
 		listed[h.name] = false
@@ -91,13 +94,21 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 		for _, w := range h.tmux {
 			k := tmuxKey(h, w)
 			live[k] = true
+			if w.Status == "" && !inSessions[w.Pane] && !a.tmuxBlank[k] {
+				// One list with no agent may be a poll that missed it: the
+				// state stays for the next, so a finish is still told.
+				a.tmuxBlank[k] = true
+				continue
+			}
 			if w.Status == "" || inSessions[w.Pane] {
 				// No agent now, or the session's to tell of: the next agent
 				// in the window starts afresh, not from the last one's state.
 				delete(a.tmuxStatuses, k)
 				delete(a.tmuxUnread, k)
+				delete(a.tmuxBlank, k)
 				continue
 			}
+			delete(a.tmuxBlank, k)
 			prev, seen := a.tmuxStatuses[k]
 			a.tmuxStatuses[k] = w.Status
 			watching := a.tmuxWatching(h, w)
@@ -151,6 +162,11 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 		if on, known := listed[host]; !known || on && !live[k] {
 			delete(a.tmuxStatuses, k)
 			delete(a.tmuxUnread, k)
+		}
+	}
+	for k := range a.tmuxBlank {
+		if _, ok := a.tmuxStatuses[k]; !ok {
+			delete(a.tmuxBlank, k)
 		}
 	}
 	return waiting, unread

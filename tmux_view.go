@@ -66,10 +66,13 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		a.toggleProject(key)
 	}
 	needs := 0
-	for _, g := range hidden {
-		for _, w := range g {
-			if w.Status == proto.Waiting {
-				needs++
+	if !open {
+		inSessions := a.tmuxInSessions(h)
+		for _, g := range hidden {
+			for _, w := range g {
+				if w.Status == proto.Waiting && !inSessions[w.Pane] {
+					needs++
+				}
 			}
 		}
 	}
@@ -309,6 +312,10 @@ func (a *App) tmuxViewers(h *host, ws []proto.TmuxWindow) []string {
 // windows end with it, not as shells left in a project.
 func (a *App) tmuxSessionKilled(h *host, session string, viewers []string) {
 	a.forgetTmuxSession(h.name, session)
+	// Its windows are gone, before the host's next list says so: none of
+	// them takes the place of a view that closes.
+	a.tmuxKilled = tmuxSessionRef{h, session}
+	defer func() { a.tmuxKilled = tmuxSessionRef{} }()
 	for _, id := range viewers {
 		a.endSession(id, proto.CloseParams{ID: id})
 	}
@@ -340,7 +347,15 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 	if h.remote() && h.conn != connReady {
 		row.Opacity(0.55)
 	}
-	renaming := a.tmuxRenaming == tmuxKey(h, w)
+	// Its key, made once a row, and only when asked for.
+	var key string
+	keyOf := func() string {
+		if key == "" {
+			key = tmuxKey(h, w)
+		}
+		return key
+	}
+	renaming := a.tmuxRenaming != "" && a.tmuxRenaming == keyOf()
 	if a.tmuxMv.host == h && a.tmuxMv.pane == w.Pane {
 		a.tmuxMvSeen = true
 	}
@@ -374,11 +389,11 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		a.showTmux(h, w)
 	}
 	if row.DoubleClicked() {
-		a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
+		a.tmuxRenaming, a.renameBuf, a.renameFrames = keyOf(), tmuxName(w), 0
 	}
 	row.ContextMenu(func(m *ui.Menu) {
 		if m.Item(locales.SessionRename()).Chosen() {
-			a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
+			a.tmuxRenaming, a.renameBuf, a.renameFrames = keyOf(), tmuxName(w), 0
 		}
 		if m.Item(locales.TmuxNewWindow()).Chosen() {
 			a.newTmuxWindowIn(h, w)
@@ -467,7 +482,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 			}
 			ui.Box(c.Key("trailing")).Size(20, 20).Shrink(0).Center().Children(func() {
 				if w.Status != "" {
-					statusIcon(c, pal, w.Status, a.tmuxUnread[tmuxKey(h, w)], 15)
+					statusIcon(c, pal, w.Status, a.tmuxUnread[keyOf()], 15)
 				}
 			})
 		}
@@ -492,13 +507,14 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 // one if it shows the host's tmux, else one a click started, else a new
 // one (kerod's tmux.show).
 func (a *App) showTmux(h *host, w proto.TmuxWindow) {
-	if a.tmuxShowFn != nil {
-		a.tmuxShowFn(h, w)
-		return
-	}
 	cl := h.cl
 	if h.remote() && h.conn != connReady {
 		a.toast(locales.ToastTmuxHostOffline(h.label()))
+		return
+	}
+	// Tests take what would be sent, past what the app checks itself.
+	if a.tmuxShowFn != nil {
+		a.tmuxShowFn(h, w)
 		return
 	}
 	// One at a time: a host slow to answer, as one asleep, takes the

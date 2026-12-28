@@ -67,6 +67,9 @@ type host struct {
 	// whenReady is what the user opened on a host on demand, done once a
 	// connection it started is made.
 	whenReady func()
+	// demoted tells a host the check of earlier imports left idle
+	// (sshhosts.go): it keeps a row, to be seen and connected.
+	demoted bool
 	// tmux is the host's tmux windows, as its kerod last told.
 	tmux []proto.TmuxWindow
 	// forwards is how the host's port forwards stand, as its kerod said.
@@ -417,8 +420,14 @@ func (a *App) connected(h *host, gen int, rc *remote.Conn, cl *client.Client, er
 		h.retries++
 		h.whenReady = nil
 		if a.sshCheck[h.name] {
-			// Checked once, it failed: on demand from now on.
-			a.checkedSSHHost(h, false)
+			// Checked once, it refused the app, or has no Lys: on demand
+			// from now on. Else it may only be asleep: idle for this
+			// launch, and checked again at the next.
+			if h.errKind != nil {
+				a.checkedSSHHost(h, false)
+			} else {
+				a.sshCheckLater(h)
+			}
 			return
 		}
 		a.retryLater(h)
@@ -439,6 +448,7 @@ func (a *App) connected(h *host, gen int, rc *remote.Conn, cl *client.Client, er
 	cl.Go("subscribe", nil, nil)
 	h.viewSent = nil
 	a.reportView()
+	h.demoted = false
 	// Used: it connects at launch from now on.
 	if h.cfg.OnDemand {
 		a.setOnDemand(h, false)
@@ -503,7 +513,7 @@ func (a *App) lost(h *host, rc *remote.Conn) {
 // as a new session or a project, unless it connects already, and does
 // then once connected. It reports whether it connects.
 func (a *App) useHost(h *host, then func()) bool {
-	if !h.remote() || !h.cfg.OnDemand || h.cl != nil {
+	if !h.remote() || !h.cfg.OnDemand && h.conn != connIdle || h.cl != nil {
 		return false
 	}
 	h.whenReady = then

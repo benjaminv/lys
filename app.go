@@ -148,15 +148,20 @@ type App struct {
 	// The same for tmux windows, by tmuxKey, and those finished unseen.
 	tmuxStatuses map[string]proto.Status
 	tmuxUnread   map[string]bool
+	tmuxBlank    map[string]bool               // windows the last list showed no agent in, once
 	tmuxReady    map[string]bool               // the hosts whose first state since connecting came (setState)
 	tmuxNotice   func(title string)            // for tests: takes the notifications instead
 	tmuxShowFn   func(*host, proto.TmuxWindow) // for tests: takes showTmux's windows instead
+	tmuxKilled   tmuxSessionRef                // a tmux session killed, while its views close
 	// tmuxGone are the tmux sessions the sidebar kept something of, by
 	// host:session, since when their host lists them no more.
 	tmuxGone map[string]time.Time
 	// sshCheck are the hosts an earlier version imported from
 	// ~/.ssh/config that this launch checks once (sshhosts.go).
 	sshCheck map[string]bool
+	// sshDeferred tells that one of them failed as if asleep, so the next
+	// launch checks again.
+	sshDeferred bool
 	// idleTime tells how long the user has not used the machine's keyboard
 	// or mouse (mygo.Power.IdleTime), 0 when the system does not tell; nil
 	// in tests.
@@ -417,9 +422,7 @@ func (a *App) setState(h *host, st proto.State) {
 	a.notify(first)
 	a.tmuxStateCame(h)
 	a.pruneTmuxPrefs(h, time.Now())
-	if hostFirst {
-		a.checkedSSHHost(h, len(st.Sessions) > 0 || len(st.Projects) > 0 || len(st.Tmux) > 0)
-	}
+	a.sshCheckState(h, st, hostFirst)
 	a.updateTitle()
 }
 
@@ -1571,11 +1574,7 @@ func (a *App) endSession(id string, p proto.CloseParams) {
 	var next *sideItem
 	if id == a.selected {
 		items := a.sideItems(true)
-		if i := a.sideIndex(items); i >= 0 && i+1 < len(items) {
-			next = &items[i+1]
-		} else if i > 0 {
-			next = &items[i-1]
-		}
+		next = a.successor(items, a.sideIndex(items), id)
 		a.selected = ""
 		if next != nil && next.id != "" {
 			a.selected = next.id

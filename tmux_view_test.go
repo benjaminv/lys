@@ -470,3 +470,16 @@ func TestTmuxSetupWords(t *testing.T) {
 		t.Errorf("an unknown state: %q", got)
 	}
 }
+
+// A waiting window that a session of the user's shows counts once, as
+// that session.
+func TestHostNeedsCountsOnce(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	own := proto.Pane{ID: "op", Tmux: "%2", Status: proto.Waiting, Progress: -1}
+	a.st.Sessions = append(a.st.Sessions, proto.Session{ID: "own", Project: "p1", Pane: own, Panes: []proto.Pane{own}})
+	a.mergeState(h, a.st)
+	h.tmux[1].Status = proto.Waiting
+	if n := a.hostNeeds(h); n != 1 {
+		t.Errorf("needs %d, want 1", n)
+	}
+}

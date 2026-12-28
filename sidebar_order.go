@@ -8,6 +8,12 @@ import (
 // Session, the footer's jumps, Go to Session) go to what the sidebar
 // lists: sessions, and the tmux windows under each host's projects.
 
+// tmuxSessionRef names a host's tmux session.
+type tmuxSessionRef struct {
+	h       *host
+	session string
+}
+
 // sideItem is a row of the sidebar's: a session, or a host's tmux window.
 type sideItem struct {
 	id string // the session's; "" for a tmux window
@@ -102,28 +108,84 @@ func (a *App) openItem(it sideItem) {
 	a.showTmux(it.h, it.w)
 }
 
-// selectOffset goes d rows down the sidebar, or up, round its ends.
+// reachable reports whether a row can be shown now: a session, or a tmux
+// window of a host the app reaches. showTmux only says another is offline,
+// and the selection would stay where it is.
+func (it sideItem) reachable() bool {
+	return it.id != "" || !it.h.remote() || it.h.conn == connReady
+}
+
+// selectOffset goes d rows down the sidebar, or up, round its ends, past
+// the tmux windows of hosts the app does not reach.
 func (a *App) selectOffset(d int) {
 	items := a.sideItems(true)
 	if len(items) == 0 {
 		return
 	}
 	cur := a.sideIndex(items)
-	i := 0
-	if cur >= 0 {
-		i = (cur + d%len(items) + len(items)) % len(items)
+	step := 1
+	if d < 0 {
+		step = -1
 	}
-	if i != cur {
-		a.openItem(items[i])
+	start := cur
+	if cur < 0 {
+		// Nothing shown: from the first row on.
+		start, step = -1, 1
+	}
+	for k := 1; k <= len(items); k++ {
+		j := ((start+step*k)%len(items) + len(items)) % len(items)
+		if j == cur {
+			break
+		}
+		if items[j].reachable() {
+			a.openItem(items[j])
+			return
+		}
+	}
+	// Only itself: a session takes the keyboard again, as selecting it does.
+	if cur >= 0 && items[cur].id != "" {
+		a.selectSession(items[cur].id)
 	}
 }
 
-// selectNumber goes to the sidebar's nth row shown, from 0, as ⌘1–9.
+// selectNumber goes to the sidebar's nth row shown, from 0, as ⌘1–9: a
+// session even when shown, which gives its terminal the keyboard; a tmux
+// window unless shown, or of a host the app does not reach.
 func (a *App) selectNumber(n int) {
 	items := a.sideItems(true)
-	if n < len(items) && n != a.sideIndex(items) {
-		a.openItem(items[n])
+	if n >= len(items) {
+		return
 	}
+	if it := items[n]; it.id != "" {
+		a.selectSession(it.id)
+	} else if it.reachable() && n != a.sideIndex(items) {
+		a.openItem(it)
+	}
+}
+
+// successor is the row that takes the place of the one at i, as its
+// session closes: the next that can be shown, else the nearest before.
+func (a *App) successor(items []sideItem, i int, closing string) *sideItem {
+	ok := func(it sideItem) bool {
+		if it.id != "" {
+			return it.id != closing
+		}
+		return it.reachable() && !(it.h == a.tmuxKilled.h && it.w.Session == a.tmuxKilled.session)
+	}
+	if i < 0 {
+		return nil
+	}
+	for j := i + 1; j < len(items); j++ {
+		if ok(items[j]) {
+			return &items[j]
+		}
+	}
+	for j := i - 1; j >= 0; j-- {
+		if ok(items[j]) {
+			return &items[j]
+		}
+	}
+	return nil
 }
 
 // jumpTo goes to the next session that want takes, or tmux window that
@@ -191,6 +253,11 @@ func (a *App) renameShown() {
 		a.revealTmux(h, w)
 		a.renaming, a.renamingProject = "", ""
 		a.tmuxRenaming, a.renameBuf, a.renameFrames = tmuxKey(h, w), tmuxName(w), 0
+		return
+	}
+	// A view still starting shows no window yet: it has no name of the
+	// user's to edit.
+	if s := a.session(a.selected); s != nil && a.tmuxHidden(a.hostOf(s.ID), s) {
 		return
 	}
 	a.startRename(a.selected)

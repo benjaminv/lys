@@ -32,7 +32,7 @@ var (
 // sidebar, besides its groups: while it can't be reached, wants updating
 // first, or is busy with what the user asked, as installing Kero.
 func (a *App) hostNeedsRow(h *host) bool {
-	return h.busy != "" || h.conn == connFailed || h.conn == connVersion
+	return h.busy != "" || h.conn == connFailed || h.conn == connVersion || h.demoted && h.conn == connIdle
 }
 
 // hostHeader is a remote host's name, with how the app stands with it: a
@@ -97,8 +97,10 @@ func (a *App) hostNeeds(h *host) int {
 			}
 		}
 	}
+	// Not the windows the user's own sessions show: they count as those.
+	inSessions := a.tmuxInSessions(h)
 	for _, w := range h.tmux {
-		if w.Status == proto.Waiting {
+		if w.Status == proto.Waiting && !inSessions[w.Pane] {
 			n++
 		}
 	}
@@ -207,6 +209,8 @@ func (a *App) hostNote(c *ui.Context, pal *palette, h *host) {
 			title = locales.HostRestarting(h.name)
 		case h.conn == connVersion:
 			title, detail = locales.HostVersionTitle(h.name), a.hostVersionDetail(h)
+		case h.conn == connIdle:
+			title = locales.HostOnDemand()
 		case errors.Is(h.errKind, remote.ErrNotInstalled):
 			// What the host said says it again.
 			title = a.hostProblem(h)
@@ -233,6 +237,9 @@ func (a *App) hostNote(c *ui.Context, pal *palette, h *host) {
 				if smallButton(c, "install", locales.HostInstall(), true, pal) {
 					a.installOnHost(h)
 				}
+			}
+			if h.conn == connIdle && smallButton(c, "connect", locales.HostConnect(), true, pal) {
+				a.reconnectHost(h)
 			}
 			if h.conn == connFailed && smallButton(c, "retry", locales.CommonTryAgain(), !errors.Is(h.errKind, remote.ErrNotInstalled), pal) {
 				a.reconnectHost(h)

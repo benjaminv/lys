@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"kero/internal/proto"
 	"kero/internal/remote"
@@ -197,7 +198,7 @@ func (a *App) checkedSSHHost(h *host, used bool) {
 		return
 	}
 	delete(a.sshCheck, h.name)
-	if len(a.sshCheck) == 0 {
+	if len(a.sshCheck) == 0 && !a.sshDeferred {
 		a.prefs.SSHHostsOnDemand = true
 		a.savePrefs()
 	}
@@ -205,8 +206,56 @@ func (a *App) checkedSSHHost(h *host, used bool) {
 		return
 	}
 	a.setOnDemand(h, true)
+	a.idleHost(h)
+}
+
+// sshCheckLater leaves a checked host that failed for a reason that may
+// pass, as asleep, idle for this launch, unsaved: a later launch, where it
+// connects, checks it again.
+func (a *App) sshCheckLater(h *host) {
+	if !a.sshCheck[h.name] {
+		return
+	}
+	delete(a.sshCheck, h.name)
+	a.sshDeferred = true
+	a.idleHost(h)
+}
+
+// idleHost lets go of a host the check left idle, keeping a row of it.
+func (a *App) idleHost(h *host) {
 	a.closeHost(h)
-	h.conn, h.err, h.errKind = connIdle, "", nil
+	h.conn, h.err, h.errKind, h.demoted = connIdle, "", nil, true
+}
+
+// sshCheckWait is how long the check waits after a host's first state for
+// its tmux windows: kerod lists them only once an app follows, after the
+// first state.
+const sshCheckWait = 5 * time.Second
+
+// sshCheckState takes a checked host's state: one with a session, a
+// project or a tmux window is used; else, its first, the check decides a
+// moment later (sshCheckSettle), once its tmux list came.
+func (a *App) sshCheckState(h *host, st proto.State, hostFirst bool) {
+	if !a.sshCheck[h.name] {
+		return
+	}
+	if len(st.Sessions) > 0 || len(st.Projects) > 0 || len(st.Tmux) > 0 {
+		a.checkedSSHHost(h, true)
+		return
+	}
+	if hostFirst {
+		gen := h.gen
+		time.AfterFunc(sshCheckWait, func() { a.update(func() { a.sshCheckSettle(h, gen) }) })
+	}
+}
+
+// sshCheckSettle decides the check of a host whose states showed nothing
+// of the user's, on the connection gen, unless that one is gone.
+func (a *App) sshCheckSettle(h *host, gen int) {
+	if h.gen != gen || h.conn != connReady {
+		return
+	}
+	a.checkedSSHHost(h, len(a.sessionsOf(h)) > 0 || len(a.projectsOf(h)) > 0 || len(h.tmux) > 0)
 }
 
 // setOnDemand sets whether a host connects only once used, in the

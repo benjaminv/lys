@@ -155,8 +155,9 @@ func TestFooterCountsTmux(t *testing.T) {
 	}
 }
 
-// A window whose agent ended forgets its state: the next agent in it, once
-// idle, has not finished anything.
+// A window whose agent ended, two lists running, forgets its state: the
+// next agent in it, once idle, has not finished anything. One blank list
+// forgets nothing, so a finish after it is still told.
 func TestTmuxAgentGoneForgotten(t *testing.T) {
 	a, h := tmuxTestApp(t)
 	a.set.NotifyDone, a.set.BounceDock = true, false
@@ -167,10 +168,21 @@ func TestTmuxAgentGoneForgotten(t *testing.T) {
 	a.tmuxStateCame(h)
 	h.tmux[0].Status, h.tmux[0].Agent = "", ""
 	a.notifyTmux(false)
+	a.notifyTmux(false)
 	h.tmux[0].Status, h.tmux[0].Agent = proto.Idle, "claude"
 	a.notifyTmux(false)
 	if len(told) != 0 || a.tmuxUnread[tmuxKey(h, h.tmux[0])] {
 		t.Fatalf("a new agent, idle, told %q, unread %v", told, a.tmuxUnread)
+	}
+	// Working, one blank poll, then idle: done.
+	h.tmux[0].Status = proto.Working
+	a.notifyTmux(false)
+	h.tmux[0].Status, h.tmux[0].Agent = "", ""
+	a.notifyTmux(false)
+	h.tmux[0].Status, h.tmux[0].Agent = proto.Idle, "claude"
+	a.notifyTmux(false)
+	if len(told) != 1 {
+		t.Errorf("after one blank poll, told %q", told)
 	}
 }
 

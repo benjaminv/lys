@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"kero/internal/proto"
 	"kero/internal/remote"
 	"kero/internal/settings"
 )
@@ -114,4 +117,60 @@ func TestSSHHostsChecked(t *testing.T) {
 func mustAddr(s string) remote.Addr {
 	a, _ := remote.ParseAddr(s)
 	return a
+}
+
+// checkTestApp is an app checking oracle, imported by an earlier version.
+func checkTestApp(t *testing.T) (*App, *host) {
+	a := sshTestApp(t)
+	a.prefs.SSHHosts = true
+	oracle := withHost(t, a, "oracle")
+	cfg, _ := settings.ParseHost("oracle=oracle")
+	a.set.Hosts[0], oracle.cfg, oracle.addr = cfg, cfg, mustAddr("oracle")
+	a.applied = a.set.Clone()
+	a.addSSHHosts()
+	if !a.sshCheck["oracle"] {
+		t.Fatalf("checking %v", a.sshCheck)
+	}
+	return a, oracle
+}
+
+// A checked host that can't be reached, as asleep, is idle for this
+// launch only, with a row; one that refuses the app is on demand.
+func TestSSHCheckFailure(t *testing.T) {
+	a, oracle := checkTestApp(t)
+	oracle.gen++
+	a.connected(oracle, oracle.gen, nil, nil, errors.New("ssh: connect to host oracle: Operation timed out"))
+	if oracle.conn != connIdle || !a.hostNeedsRow(oracle) || a.applied.Host("oracle").OnDemand || a.prefs.SSHHostsOnDemand {
+		t.Fatalf("asleep: conn %v, row %v, on demand %v, done %v", oracle.conn, a.hostNeedsRow(oracle), a.applied.Host("oracle").OnDemand, a.prefs.SSHHostsOnDemand)
+	}
+	b, box := checkTestApp(t)
+	box.gen++
+	b.connected(box, box.gen, nil, nil, fmt.Errorf("%w: publickey", remote.ErrAuth))
+	if box.conn != connIdle || !b.applied.Host("oracle").OnDemand || !b.prefs.SSHHostsOnDemand {
+		t.Errorf("refused: conn %v, on demand %v, done %v", box.conn, b.applied.Host("oracle").OnDemand, b.prefs.SSHHostsOnDemand)
+	}
+}
+
+// A checked host whose first state is empty is decided once its tmux list
+// came: tmux windows alone make it used.
+func TestSSHCheckWaitsForTmux(t *testing.T) {
+	a, oracle := checkTestApp(t)
+	oracle.loaded = false
+	a.mergeState(oracle, proto.State{})
+	a.sshCheckState(oracle, proto.State{}, true)
+	if !a.sshCheck["oracle"] {
+		t.Fatal("decided on the first state")
+	}
+	oracle.tmux = []proto.TmuxWindow{{Session: "work", Index: 1, Pane: "%1"}}
+	a.sshCheckSettle(oracle, oracle.gen)
+	if a.sshCheck["oracle"] || a.applied.Host("oracle").OnDemand {
+		t.Errorf("tmux alone: checking %v, on demand %v", a.sshCheck, a.applied.Host("oracle").OnDemand)
+	}
+	b, box := checkTestApp(t)
+	b.mergeState(box, proto.State{})
+	b.sshCheckState(box, proto.State{}, true)
+	b.sshCheckSettle(box, box.gen)
+	if !b.applied.Host("oracle").OnDemand || box.conn != connIdle {
+		t.Errorf("nothing: on demand %v, conn %v", b.applied.Host("oracle").OnDemand, box.conn)
+	}
 }
