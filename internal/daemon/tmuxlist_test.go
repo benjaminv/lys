@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -32,8 +33,15 @@ func TestParseTmuxList(t *testing.T) {
 }
 
 func TestSplitScreens(t *testing.T) {
-	out := screenMark + "%1\nline a\nline b\n" + screenMark + "%2\nother\n"
-	s := splitScreens(out)
+	mark := screenMark()
+	if mark == screenMark() {
+		t.Errorf("the mark is the same each run: %q", mark)
+	}
+	if strings.ContainsFunc(mark, func(r rune) bool { return r < ' ' || r > '~' }) {
+		t.Errorf("tmux 3.4 escapes the mark's control characters: %q", mark)
+	}
+	out := mark + "%1\nline a\nline b\n" + mark + "%2\nother\n"
+	s := splitScreens(out, mark)
 	if s["%1"] != "line a\nline b\n" || s["%2"] != "other\n" {
 		t.Errorf("screens = %q", s)
 	}

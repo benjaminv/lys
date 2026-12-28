@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,7 @@ func listTmux() []proto.TmuxWindow {
 	}
 	ws, marks := parseTmuxList(string(out))
 	// The screens of the agents' panes, in one call, to tell their status.
+	mark := screenMark()
 	var args []string
 	for _, w := range ws {
 		if detect.Known(w.Agent) && marks[w.Pane] == "" {
@@ -71,13 +73,13 @@ func listTmux() []proto.TmuxWindow {
 				args = append(args, ";")
 			}
 			// tmux prints the pane's id itself: a format's % is strftime's.
-			args = append(args, "display-message", "-p", "-t", w.Pane, screenMark+"#{pane_id}", ";", "capture-pane", "-p", "-t", w.Pane)
+			args = append(args, "display-message", "-p", "-t", w.Pane, mark+"#{pane_id}", ";", "capture-pane", "-p", "-t", w.Pane)
 		}
 	}
 	screens := map[string]string{}
 	if len(args) > 0 {
 		if out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Output(); err == nil {
-			screens = splitScreens(string(out))
+			screens = splitScreens(string(out), mark)
 		}
 	}
 	for i := range ws {
@@ -168,12 +170,16 @@ func staleLinked(out string, now time.Time) []string {
 	return names
 }
 
-// screenMark starts the line that names the pane whose screen follows.
-const screenMark = "\x1elys-screen "
+// screenMark returns what starts the line that names the pane whose
+// screen follows: printable, as tmux 3.4 prints a control character as
+// \036, and new each run, so that no screen can show it.
+func screenMark() string {
+	return "lys-screen-" + rand.Text() + " "
+}
 
 // splitScreens returns the screens of a run of capture-pane, each after
-// a line of screenMark and its pane.
-func splitScreens(out string) map[string]string {
+// a line of mark and its pane.
+func splitScreens(out, mark string) map[string]string {
 	screens := map[string]string{}
 	pane := ""
 	var b strings.Builder
@@ -184,7 +190,7 @@ func splitScreens(out string) map[string]string {
 		b.Reset()
 	}
 	for _, line := range strings.SplitAfter(out, "\n") {
-		if p, ok := strings.CutPrefix(line, screenMark); ok {
+		if p, ok := strings.CutPrefix(line, mark); ok {
 			flush()
 			pane = strings.TrimSpace(p)
 			continue
