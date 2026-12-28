@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.3
+
+- A window running `claude agents` shows as working while one of its
+  agents is busy.
+
 ## 2.0.2
 
 - The sidebar's footer counts the agents running in tmux among those
