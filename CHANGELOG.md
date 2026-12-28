@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.7
+
+- Renaming also reaches Claude when it shows a grey suggestion in its
+  prompt, as it does on a light background.
+
 ## 2.0.6
 
 - Renaming a session or tmux window in Lys renames the Claude
