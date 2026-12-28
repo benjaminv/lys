@@ -91,10 +91,7 @@ func Run(ctx context.Context, mode string, o Options, env []string) ([]Item, err
 	// Cloning the plugins from GitHub on a slow host takes a while.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/bash", append([]string{filepath.Join(dir, "tmux", "kero-tmux-setup"), mode}, o.args()...)...)
-	cmd.Env = env
-	cmd.Stdin = nil
-	out, runErr := cmd.CombinedOutput()
+	out, runErr := runScript(ctx, filepath.Join(dir, "tmux", "kero-tmux-setup"), append([]string{mode}, o.args()...), env)
 	items := Parse(string(out))
 	if runErr != nil && !hasResult(items) {
 		detail := strings.TrimSpace(string(out))
@@ -104,6 +101,18 @@ func Run(ctx context.Context, mode string, o Options, env []string) ([]Item, err
 		items = append(items, Item{Key: "result", State: "error", Detail: runErr.Error() + ": " + detail})
 	}
 	return items, nil
+}
+
+// runScript runs a bash script and returns what it printed. The context's
+// end kills the script with every process it started, and the wait for
+// their output is bounded, as git's is (internal/git).
+func runScript(ctx context.Context, script string, args, env []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/bin/bash", append([]string{script}, args...)...)
+	cmd.Env = env
+	cmd.Stdin = nil
+	ownGroup(cmd)
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.CombinedOutput()
 }
 
 func hasResult(items []Item) bool {
