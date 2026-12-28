@@ -79,7 +79,9 @@ func makeTmuxView(bin string, socket []string, session string) (string, error) {
 func runTmux(bin string, socket, args []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, bin, append(append([]string{"-u"}, socket...), args...)...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, bin, append(append([]string{"-u"}, socket...), args...)...)
+	cmd.WaitDelay = time.Second
+	return cmd.CombinedOutput()
 }
 
 // tmuxPaneWindow returns the id (@n) of the window of pane, "" when it

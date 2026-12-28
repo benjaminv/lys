@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"time"
 )
 
 // hostTmux names the server whose windows State.Tmux lists: the default
@@ -22,6 +23,9 @@ func hostTmux() []string {
 // A server it starts gets a UTF-8 locale too, for its windows' shells.
 func tmuxCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-u"}, args...)...)
+	// The context kills tmux; a process it left holding the output would
+	// otherwise keep the caller past it.
+	cmd.WaitDelay = time.Second
 	if os.Getenv("LANG") == "" && os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" {
 		lang := "en_US.UTF-8"
 		if runtime.GOOS == "linux" {

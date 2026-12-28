@@ -56,7 +56,9 @@ func TmuxSessions(bin string, socket []string) ([]TmuxSession, error) {
 	format := strings.Join([]string{"#{session_id}", "#{session_group}", "#{@lys_view}", "#{session_attached}", "#{session_created}", "#{session_name}"}, sep)
 	// -u: a name of other than ASCII would read as _ without a UTF-8 locale.
 	args := append(append([]string{"-u"}, socket...), "list-sessions", "-F", format)
-	out, err := exec.CommandContext(ctx, bin, args...).Output()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
