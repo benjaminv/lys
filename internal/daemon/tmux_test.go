@@ -119,10 +119,14 @@ func TestTmuxShownWhileNoAppFollows(t *testing.T) {
 		t.Error("asked tmux at the app's pace while no app follows")
 	}
 	pn.tmuxAsked = now.Add(-tmuxIdleEvery)
+	pn.mu.Lock()
 	pn.followTmux(0, now)
-	if !pn.tmuxAsking {
+	asked := pn.tmuxAsked.Equal(now)
+	pn.mu.Unlock()
+	if !asked {
 		t.Error("never asked tmux while no app follows")
 	}
+	waitTmux(t, func() bool { pn.mu.Lock(); defer pn.mu.Unlock(); return !pn.tmuxAsking })
 	d.tmuxFollowed.Store(now.UnixMilli())
 	if _, ok := pn.tmuxShown(now.Add(time.Second)); !ok {
 		t.Error("the view went as the app came")
