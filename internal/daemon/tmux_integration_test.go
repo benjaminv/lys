@@ -62,14 +62,14 @@ func tmuxClient(t *testing.T, session string) string {
 	}
 	t.Cleanup(func() { in.Close(); cmd.Wait() })
 	name := "client-" + strconv.Itoa(cmd.Process.Pid)
-	waitFor(t, func() bool {
+	waitTmux(t, func() bool {
 		out, _ := exec.Command(shell.Tmux(), append(hostTmux(), "list-clients", "-F", "#{client_name}")...).Output()
 		return strings.Contains(string(out), name)
 	})
 	return name
 }
 
-func waitFor(t *testing.T, ok func() bool) {
+func waitTmux(t *testing.T, ok func() bool) {
 	t.Helper()
 	for range 100 {
 		if ok() {
@@ -223,7 +223,7 @@ func TestForegroundOfAPaneStartedWithItsProgram(t *testing.T) {
 	prog := tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "prog", "sleep 30")
 	sh := tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "sh", "/bin/sh")
 	pid, _ := strconv.Atoi(prog)
-	waitFor(t, func() bool { return foregroundOf(pid) == pid })
+	waitTmux(t, func() bool { return foregroundOf(pid) == pid })
 	time.Sleep(200 * time.Millisecond)
 	if pid, _ := strconv.Atoi(sh); foregroundOf(pid) != 0 {
 		t.Errorf("a shell at its prompt has %d in front", foregroundOf(pid))
@@ -251,7 +251,7 @@ func TestListTmux(t *testing.T) {
 	tmux("set-option", "-p", "-t", shellPane, "@lys_agent_state", "waiting")
 	var ws []proto.TmuxWindow
 	byPane := map[string]proto.TmuxWindow{}
-	waitFor(t, func() bool {
+	waitTmux(t, func() bool {
 		var ok bool
 		ws, ok = listTmux(nil)
 		clear(byPane)
@@ -270,7 +270,7 @@ func TestListTmux(t *testing.T) {
 		t.Errorf("a shell's mark, its agent gone, stands: %+v", w)
 	}
 	tmux("send-keys", "-t", shellPane, "echo lys-screen-test", "Enter")
-	waitFor(t, func() bool {
+	waitTmux(t, func() bool {
 		return strings.Contains(captureScreens(t.Context(), shell.Tmux(), []string{shellPane})[shellPane], "lys-screen-test")
 	})
 	s := captureScreens(t.Context(), shell.Tmux(), []string{shellPane, "%999", plain})
