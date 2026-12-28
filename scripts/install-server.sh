@@ -272,7 +272,8 @@ main() {
 		unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/lysd.service"
 		manager() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
 	fi
-	if [ "$upgrade" = 1 ] && "$lib/lys" daemon status 2>/dev/null | grep -q '^kerod [0-9][0-9]* running'; then
+	# The status line names lysd, or kerod as an older server's does.
+	if [ "$upgrade" = 1 ] && "$lib/lys" daemon status 2>/dev/null | grep -Eq '^(lysd|kerod) [0-9]+ running'; then
 		# Never a restart unasked: it would end the programs of the sessions.
 		echo "The Lys server runs the version of before until it restarts: lys daemon restart (its sessions start again, the programs in them end)."
 	elif [ -f "$unit" ]; then

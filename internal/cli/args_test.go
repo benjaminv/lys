@@ -190,7 +190,7 @@ func TestDaemonStopSaysWhenTheServiceCannotBeChecked(t *testing.T) {
 	t.Setenv("LYS_SOCKET", filepath.Join(dir, "kerod.sock"))
 
 	err := run([]string{"daemon", "stop"}, "")
-	if err == nil || !strings.Contains(err.Error(), "checking kerod's service") {
+	if err == nil || !strings.Contains(err.Error(), "checking lysd's service") {
 		t.Fatalf("a failed service check read as absence: %v", err)
 	}
 }
@@ -207,7 +207,7 @@ func TestDaemonStatusFailsWhenTheDaemonCannotBeReached(t *testing.T) {
 	if !errors.As(err, &es) || int(es) != 4 {
 		t.Fatalf("the exit status is %v, want 4", err)
 	}
-	if !strings.Contains(out, "kerod is not running") {
+	if !strings.Contains(out, "lysd is not running") {
 		t.Errorf("no word of the daemon that is not there:\n%s", out)
 	}
 }
@@ -233,7 +233,7 @@ func TestDaemonStatusSaysANotListeningSocketIsNotRunning(t *testing.T) {
 	if !errors.As(runErr, &es) || int(es) != 4 {
 		t.Fatalf("the exit status is %v, want 4", runErr)
 	}
-	if !strings.Contains(out, "kerod is not running") {
+	if !strings.Contains(out, "lysd is not running") {
 		t.Errorf("a stale socket was not reported as not running:\n%s", out)
 	}
 }

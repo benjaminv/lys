@@ -154,7 +154,7 @@ Usage:
                                 top)
   lys skill setup|status|show|remove
                                 teach coding agents to use lys
-  lys clients [--json]         list who is connected to kerod
+  lys clients [--json]         list who is connected to lysd
   lys hosts [ls] [--json]      the other machines Lys reaches
   lys hosts add <name> <address> [--remote-control]
                                 save one: [user@]host or ssh://… over SSH,
@@ -164,15 +164,15 @@ Usage:
                                 install Lys there, over SSH
   lys daemon status|stop|restart
   lys daemon serve [--listen tailnet://:7373]…
-                                run kerod in the foreground, never idle,
+                                run lysd in the foreground, never idle,
                                 as a service does
   lys daemon install-service|uninstall-service
-                                run kerod with the machine (systemd, launchd,
+                                run lysd with the machine (systemd, launchd,
                                 Task Scheduler)
   lys daemon update [version]  update the server build of Lys
 
 Global options:
-  -H, --host <name|address>     act on kerod on another machine: a host of
+  -H, --host <name|address>     act on lysd on another machine: a host of
                                 lys hosts, or an address ($LYS_HOST)
 
 A target is a session or a pane: an id, a prefix of it, or a session's
@@ -181,7 +181,7 @@ $LYS_SESSION name the pane and session a command runs in, the default
 target.
 
 Exit status: 0 ok, 1 failed, 2 bad usage, 3 no such target (or an
-ambiguous one), 4 kerod unreachable.
+ambiguous one), 4 lysd unreachable.
 `
 
 // Commands lists the subcommands, which main sends here.
@@ -360,7 +360,7 @@ func run(args []string, host string) error {
 	c, done, err := connect(host)
 	if err != nil {
 		if errors.Is(err, client.ErrVersion) {
-			return fmt.Errorf("%w: the running kerod is of another version: run `lys daemon restart` (it restarts sessions)", errUnreachable)
+			return fmt.Errorf("%w: the running lysd is of another version: run `lys daemon restart` (it restarts sessions)", errUnreachable)
 		}
 		if errors.Is(err, errUnreachable) || errors.Is(err, errNotFound) {
 			return err
@@ -1067,7 +1067,7 @@ func notifyTarget(st proto.State, f *flags) (target, string, error) {
 func installedServiceForControl() (bool, error) {
 	installed, err := service.CheckInstalled()
 	if err != nil {
-		return false, fmt.Errorf("checking kerod's service: %w", err)
+		return false, fmt.Errorf("checking lysd's service: %w", err)
 	}
 	return installed, nil
 }
@@ -1089,18 +1089,18 @@ func daemonCmd(args []string, host string) error {
 			// A kerod the CLI cannot talk to fails the command, as a
 			// host's does: a script sees the same exit status either way.
 			if errors.Is(err, client.ErrVersion) {
-				fmt.Println("kerod is running, of another version: `lys daemon restart` runs this one")
+				fmt.Println("lysd is running, of another version: `lys daemon restart` runs this one")
 			} else if errors.Is(err, client.ErrNotRunning) {
-				fmt.Println("kerod is not running")
+				fmt.Println("lysd is not running")
 			} else {
 				// A dial or handshake can fail without establishing whether
 				// kerod is running. Say the failure rather than its absence.
-				fmt.Printf("kerod cannot be asked: %v\n", err)
+				fmt.Printf("lysd cannot be asked: %v\n", err)
 			}
 			connErr = exitStatus(4)
 		} else {
 			defer c.Close()
-			running := fmt.Sprintf("kerod %d running (Lys %s, pid %d) for %s", c.Welcome.Version, orDash(c.Welcome.App), c.Welcome.PID,
+			running := fmt.Sprintf("lysd %d running (Lys %s, pid %d) for %s", c.Welcome.Version, orDash(c.Welcome.App), c.Welcome.PID,
 				time.Since(time.UnixMilli(c.Welcome.Started)).Round(time.Second))
 			var st proto.State
 			if err := c.Call("state", nil, &st); err != nil {
@@ -1140,7 +1140,7 @@ func daemonCmd(args []string, host string) error {
 			}
 			if !errors.Is(err, service.ErrUnsupported) {
 				if err == nil && sub == "restart" {
-					fmt.Println("kerod restarted")
+					fmt.Println("lysd restarted")
 				}
 				return err
 			}
@@ -1154,7 +1154,7 @@ func daemonCmd(args []string, host string) error {
 				return err
 			}
 			c.Close()
-			fmt.Println("kerod restarted")
+			fmt.Println("lysd restarted")
 		}
 		return nil
 	case "serve":
@@ -1176,19 +1176,19 @@ func daemonCmd(args []string, host string) error {
 		// of its own outlives. --no-linger takes it as it is.
 		if !f.set["no-linger"] {
 			if err := service.EnableLinger(); err != nil {
-				return fmt.Errorf("%v; without it kerod would stop as you log out (lys daemon install-service --no-linger installs it all the same)", err)
+				return fmt.Errorf("%v; without it lysd would stop as you log out (lys daemon install-service --no-linger installs it all the same)", err)
 			}
 		}
 		if err := service.Install(exe, StopDaemon); err != nil {
 			return err
 		}
-		fmt.Printf("kerod runs as a service: %s\n", service.Get().File)
+		fmt.Printf("lysd runs as a service: %s\n", service.Get().File)
 		return nil
 	case "uninstall-service":
 		if err := service.Uninstall(); err != nil {
 			return err
 		}
-		fmt.Println("kerod no longer runs as a service: the app, or a bridge, starts it")
+		fmt.Println("lysd no longer runs as a service: the app, or a bridge, starts it")
 		return nil
 	case "update":
 		if !build.Server {
@@ -1215,7 +1215,7 @@ func daemonCmd(args []string, host string) error {
 		if err := update.Install(ctx, version, update.InstallDir(), build.Version(), len(args) > 1); err != nil {
 			return err
 		}
-		fmt.Printf("installed Lys %s: kerod runs it as it restarts (lys daemon restart), its sessions with it\n", strings.TrimPrefix(version, "v"))
+		fmt.Printf("installed Lys %s: lysd runs it as it restarts (lys daemon restart), its sessions with it\n", strings.TrimPrefix(version, "v"))
 		return nil
 	}
 	return usageErr("unknown daemon command %q", sub)
@@ -1231,7 +1231,7 @@ func remoteDaemonConnect(connect func() (*client.Client, error), host string) (*
 		return c, nil
 	}
 	if errors.Is(err, client.ErrVersion) {
-		return nil, fmt.Errorf("%w: the running kerod is of another version: run `lys -H %s daemon restart` (it restarts sessions)", errUnreachable, host)
+		return nil, fmt.Errorf("%w: the running lysd is of another version: run `lys -H %s daemon restart` (it restarts sessions)", errUnreachable, host)
 	}
 	return nil, fmt.Errorf("%w: %v", errUnreachable, err)
 }
@@ -1240,7 +1240,7 @@ func remoteDaemonConnect(connect func() (*client.Client, error), host string) (*
 // could not read is said, not counted as none — no sessions would tell
 // the user theirs were gone.
 func remoteDaemonStatus(c *client.Client) {
-	running := fmt.Sprintf("kerod %d running (Lys %s, pid %d) for %s", c.Welcome.Version, orDash(c.Welcome.App), c.Welcome.PID,
+	running := fmt.Sprintf("lysd %d running (Lys %s, pid %d) for %s", c.Welcome.Version, orDash(c.Welcome.App), c.Welcome.PID,
 		time.Since(time.UnixMilli(c.Welcome.Started)).Round(time.Second))
 	var st proto.State
 	if err := c.Call("state", nil, &st); err != nil {
@@ -1275,7 +1275,7 @@ func remoteDaemonCmd(sub string, args []string, host string) error {
 		if err := rc.Host(ctx, proto.HostRequest{Kind: proto.KindRestart}); err != nil {
 			return err
 		}
-		fmt.Printf("kerod on %s restarted\n", host)
+		fmt.Printf("lysd on %s restarted\n", host)
 		return nil
 	case "update":
 		version := releasedVersion()
@@ -1293,7 +1293,7 @@ func remoteDaemonCmd(sub string, args []string, host string) error {
 		if err := rc.Host(ctx, proto.HostRequest{Kind: proto.KindUpdate, App: version}); err != nil {
 			return err
 		}
-		fmt.Printf("installed: kerod on %s runs it as it restarts (lys -H %s daemon restart), its sessions with it\n", host, host)
+		fmt.Printf("installed: lysd on %s runs it as it restarts (lys -H %s daemon restart), its sessions with it\n", host, host)
 		return nil
 	}
 	return usageErr("lys -H <host> daemon status|restart|update [version]")
@@ -1313,7 +1313,7 @@ func StopDaemon() error {
 		// The socket answered, but no hello came: a daemon is there, and
 		// it did not say hello — its pid is unknown, so it cannot be
 		// stopped, and saying it stopped would be a lie.
-		return fmt.Errorf("kerod did not say hello: %w", err)
+		return fmt.Errorf("lysd did not say hello: %w", err)
 	}
 	if pid == 0 {
 		return nil
@@ -1341,9 +1341,9 @@ func StopDaemon() error {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if lastErr != nil {
-		return fmt.Errorf("kerod did not stop: %w", lastErr)
+		return fmt.Errorf("lysd did not stop: %w", lastErr)
 	}
-	return errors.New("kerod did not stop")
+	return errors.New("lysd did not stop")
 }
 
 // conversations lists the conversations kerod remembers, of a project
@@ -1352,7 +1352,7 @@ func conversations(c *client.Client, st proto.State, project, query string) ([]p
 	var list []proto.Conversation
 	if err := c.Call("conversations", nil, &list); err != nil {
 		if strings.Contains(err.Error(), "unknown method") {
-			return nil, errors.New("this kerod remembers no conversations: update it, or run `lys daemon restart`")
+			return nil, errors.New("this lysd remembers no conversations: update it, or run `lys daemon restart`")
 		}
 		return nil, err
 	}
@@ -1733,7 +1733,7 @@ func report(args []string) error {
 	if pane := current(); pane != "" && !term.IsTerminal(int(os.Stdout.Fd())) {
 		c, err := client.Connect(true)
 		if err != nil {
-			return fmt.Errorf("no terminal to report to, and kerod: %w", err)
+			return fmt.Errorf("no terminal to report to, and lysd: %w", err)
 		}
 		defer c.Close()
 		return c.Call("pane.report", proto.ReportParams{ID: pane, Report: body}, nil)
