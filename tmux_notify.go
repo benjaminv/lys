@@ -173,21 +173,3 @@ func (a *App) showTmuxNotification(h *host, w proto.TmuxWindow, k, title, body s
 	})
 	go n.Show()
 }
-
-// tmuxEach calls fn with each agent's window of the hosts the app reaches
-// that want takes, given whether it is unread; not those the user's own
-// sessions show, which count as sessions. The footer counts them.
-func (a *App) tmuxEach(want func(w proto.TmuxWindow, unread bool) bool, fn func(*host, proto.TmuxWindow)) {
-	for _, h := range a.hosts {
-		if h.remote() && h.conn != connReady {
-			continue
-		}
-		inSessions := a.tmuxInSessions(h)
-		for _, w := range h.tmux {
-			if w.Status == "" || inSessions[w.Pane] || !want(w, a.tmuxUnread[tmuxKey(h, w)]) {
-				continue
-			}
-			fn(h, w)
-		}
-	}
-}

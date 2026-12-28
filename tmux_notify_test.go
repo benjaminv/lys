@@ -145,11 +145,12 @@ func TestFooterCountsTmux(t *testing.T) {
 	a.mergeState(h, a.st)
 	h.tmux[0].Status, h.tmux[2].Status, h.tmux[1].Status = proto.Working, proto.Working, proto.Idle
 	a.tmuxUnread = map[string]bool{tmuxKey(h, h.tmux[1]): true}
-	if n := a.footerCount(footerWorking, tmuxWorking); n != 2 {
-		t.Errorf("working %d, want api and cto", n)
+	_, working, done := a.footerCounts()
+	if working != 2 {
+		t.Errorf("working %d, want api and cto", working)
 	}
-	if n := a.footerCount(footerDone, tmuxDone); n != 1 {
-		t.Errorf("done %d, want web", n)
+	if done != 1 {
+		t.Errorf("done %d, want web", done)
 	}
 }
 

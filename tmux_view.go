@@ -41,11 +41,13 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		}
 	}
 	var hidden [][]proto.TmuxWindow
-	for _, g := range a.tmuxGroupsOf(h) {
+	groups := a.tmuxGroupsOf(h)
+	many := len(groups) > 1
+	for _, g := range groups {
 		if a.prefs.TmuxHidden[h.name+":"+g[0].Session] {
 			hidden = append(hidden, g)
 		} else {
-			a.tmuxGroup(c, pal, h, g, shown, *gi, n)
+			a.tmuxGroup(c, pal, h, g, shown, many, *gi, n)
 			*gi++
 		}
 	}
@@ -85,7 +87,7 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		return
 	}
 	for _, ws := range hidden {
-		a.tmuxGroup(c, pal, h, ws, shown, *gi, n)
+		a.tmuxGroup(c, pal, h, ws, shown, many, *gi, n)
 		*gi++
 	}
 }
@@ -116,7 +118,8 @@ func (a *App) tmuxShown(h *host) string {
 	return ""
 }
 
-func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, gi int, n *int) {
+// many tells that the host has other sessions, to drag this one among.
+func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, many bool, gi int, n *int) {
 	session := ws[0].Session
 	key := "tmux:" + h.name + ":" + session
 	top := float32(18)
@@ -142,14 +145,14 @@ func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWin
 	moving := a.tmuxMv.host == h && a.tmuxMv.session == session
 	grp.Opacity(grp.Animate("moving", 1-0.6*b2f(moving), 120*time.Millisecond))
 	grp.Children(func() {
-		a.tmuxGroupBody(c, pal, h, ws, shown, top, inset, key, n)
+		a.tmuxGroupBody(c, pal, h, ws, shown, many, top, inset, key, n)
 		if m := a.tmuxMvShown; m.host == h && m.session != "" && m.target == session {
 			tmuxLine(c, pal, m.before)
 		}
 	})
 }
 
-func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, top, inset float32, key string, n *int) {
+func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, many bool, top, inset float32, key string, n *int) {
 	session := ws[0].Session
 	collapsed := a.prefs.Collapsed[key]
 	hdr := ui.Row(c.Key("tmux-"+key)).Height(28).Margin(top, 0, 3, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
@@ -161,7 +164,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 	if a.tmuxMv.host == h && a.tmuxMv.session == session {
 		a.tmuxMvSeen = true
 	}
-	if !renaming && len(a.tmuxGroupsOf(h)) > 1 {
+	if !renaming && many {
 		hdr.Drag(tmuxSesDrag{h, session})
 		if hdr.Dragging() {
 			a.tmuxMv.host, a.tmuxMv.session, a.tmuxMv.pane = h, session, ""
