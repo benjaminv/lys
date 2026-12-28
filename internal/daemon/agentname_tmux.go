@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,17 @@ func (d *Daemon) renameClaudeTmux(bin, pane, name string) {
 			out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Output()
 			return string(out), err
 		}
+		// The screen with its cursor, read in one run so that nothing is
+		// drawn between the two.
+		read := func() (vt string, cursor cell, err error) {
+			out, err := run("capture-pane", "-p", "-e", "-t", pane, ";", "display-message", "-p", "-t", pane, "#{cursor_x} #{cursor_y}")
+			out = strings.TrimSuffix(out, "\n")
+			i := strings.LastIndexByte(out, '\n') + 1
+			if _, err := fmt.Sscanf(out[i:], "%d %d", &cursor.x, &cursor.y); err != nil {
+				cursor = noCell
+			}
+			return out[:i], cursor, err
+		}
 		sep := shell.TmuxSep()
 		// Copy mode or a menu takes keys as tmux's, and synchronized panes
 		// would send them to the window's other panes too.
@@ -55,7 +67,7 @@ func (d *Daemon) renameClaudeTmux(bin, pane, name string) {
 		if err != nil || tmuxStatus(f[2], "claude", f[3], screen, true) != proto.Idle {
 			return
 		}
-		if vt, err := run("capture-pane", "-p", "-e", "-t", pane); err != nil || !claudePromptEmpty(vt) {
+		if vt, cursor, err := read(); err != nil || !claudePromptEmpty(vt, cursor) {
 			return
 		}
 		if _, err := run("send-keys", "-t", pane, "-l", "--", shell.TmuxArg(typed)); err != nil {
@@ -63,9 +75,9 @@ func (d *Daemon) renameClaudeTmux(bin, pane, name string) {
 		}
 		time.Sleep(renameWait)
 		// Enter only on the text as typed, in the box (renameClaudePanes).
-		if vt, err := run("capture-pane", "-p", "-e", "-t", pane); err != nil {
+		if vt, cursor, err := read(); err != nil {
 			return
-		} else if text, ok := claudePrompt(vt); !ok || text != typed {
+		} else if text, ok := claudePrompt(vt, cursor); !ok || text != typed {
 			return
 		}
 		if mode, err := run("display-message", "-p", "-t", pane, "#{pane_in_mode}"); err != nil || strings.TrimSpace(mode) != "0" {

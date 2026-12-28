@@ -32,6 +32,10 @@ func TestTmuxRenameTypesRename(t *testing.T) {
 	empty, emptyGot := start("empty", "\x1b[2mTry it\x1b[0m", "")
 	typed, typedGot := start("typed", "half typed", "")
 	colour, colourGot := start("colour", "\x1b[38;5;2m/clear\x1b[0m", "")
+	// Claude's suggestion on a light background, then the same with the
+	// cursor after it, as after text typed.
+	light, lightGot := start("light", "\x1b[38;5;240mTry it\x1b[39m", "")
+	grey, greyGot := start("grey", "\x1b[38;5;240mTry it\x1b[39m", "2;9")
 	busy, busyGot := start("busy", "", "")
 	copying, copyingGot := start("copying", "", "")
 	tmux("copy-mode", "-t", copying)
@@ -46,7 +50,7 @@ func TestTmuxRenameTypesRename(t *testing.T) {
 	// Too long for the pane: it would wrap.
 	long, longGot := start("long", "", "")
 	idle := func(p string) proto.TmuxWindow { return proto.TmuxWindow{Pane: p, Agent: "claude", Status: proto.Idle} }
-	d := &Daemon{tmuxWindows: []proto.TmuxWindow{idle(empty), idle(typed), idle(colour), idle(copying), idle(synced), idle(astray), idle(odd), idle(marked), idle(long),
+	d := &Daemon{tmuxWindows: []proto.TmuxWindow{idle(empty), idle(typed), idle(colour), idle(light), idle(grey), idle(copying), idle(synced), idle(astray), idle(odd), idle(marked), idle(long),
 		{Pane: busy, Agent: "claude", Status: proto.Working}}}
 	rename := func(p, name string) {
 		t.Helper()
@@ -56,21 +60,24 @@ func TestTmuxRenameTypesRename(t *testing.T) {
 	}
 	// Busy first: a rename lists tmux again, which reads the fake box idle.
 	rename(busy, "new name")
-	for _, p := range []string{typed, colour, copying, synced, astray, marked, empty} {
+	for _, p := range []string{typed, colour, grey, copying, synced, astray, marked, light, empty} {
 		rename(p, "new name")
 	}
 	rename(long, strings.Repeat("x", 60))
 	rename(odd, "a #S; b;")
 	read := func(f string) string { b, _ := os.ReadFile(f); return string(b) }
-	waitTmux(t, func() bool { return read(emptyGot) != "" && read(oddGot) != "" })
+	waitTmux(t, func() bool { return read(emptyGot) != "" && read(lightGot) != "" && read(oddGot) != "" })
 	if got := read(emptyGot); got != "/rename new name\n" {
 		t.Errorf("empty: typed %q", got)
+	}
+	if got := read(lightGot); got != "/rename new name\n" {
+		t.Errorf("light: typed %q", got)
 	}
 	if got := read(oddGot); got != "/rename a #S; b;\n" {
 		t.Errorf("odd name: typed %q", got)
 	}
 	time.Sleep(time.Second)
-	for _, f := range []string{typedGot, colourGot, busyGot, copyingGot, syncedGot, astrayGot, markedGot, longGot} {
+	for _, f := range []string{typedGot, colourGot, greyGot, busyGot, copyingGot, syncedGot, astrayGot, markedGot, longGot} {
 		if b := read(f); b != "" {
 			t.Errorf("%s got Enter: %q", filepath.Base(f), b)
 		}
