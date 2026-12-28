@@ -53,3 +53,22 @@ func groupMember(pg int) (int, bool) {
 	}
 	return 0, false
 }
+
+// termGroup returns the foreground process group of pid's terminal, as
+// ps -o tpgid= tells, without starting ps: /proc/pid/stat's eighth field.
+func termGroup(pid int) int {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 6 {
+		return 0
+	}
+	g, _ := strconv.Atoi(f[5])
+	return g
+}

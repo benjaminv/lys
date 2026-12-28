@@ -5,12 +5,12 @@ package daemon
 import (
 	"context"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"kero/internal/detect"
 	"kero/internal/shell"
 )
 
@@ -97,11 +97,16 @@ func probeTmux(clientPID int, args []string) (tmuxView, bool) {
 		}
 		v := tmuxView{at: time.Now(), pane: f[1], tty: f[3], session: f[4], dir: f[6], title: f[7], bin: bin, socket: tmuxSocket(args)}
 		v.clients, _ = strconv.Atoi(f[5])
-		if shell, err := strconv.Atoi(f[2]); err == nil {
-			v.member = foregroundOf(ctx, shell)
+		if pid, err := strconv.Atoi(f[2]); err == nil {
+			v.member = foregroundOf(pid)
 		}
-		if screen, err := tmux("capture-pane", "-p", "-t", v.pane); err == nil {
-			v.screen = screen
+		// Only an agent's screen tells its status (pane.look).
+		if v.member != 0 {
+			if _, agent, _ := nameProc(v.member); detect.Known(agent) {
+				if screen, err := tmux("capture-pane", "-p", "-t", v.pane); err == nil {
+					v.screen = screen
+				}
+			}
 		}
 		return v, true
 	}
@@ -114,7 +119,9 @@ func probeTmux(clientPID int, args []string) (tmuxView, bool) {
 // places, which a service's PATH (launchd's /usr/bin:/bin:…) leaves out.
 func tmuxBinary(clientPID int, args []string) string {
 	if runtime.GOOS == "linux" {
-		if exe, err := os.Readlink("/proc/" + strconv.Itoa(clientPID) + "/exe"); err == nil {
+		// A tmux upgraded since the client started reads "… (deleted)":
+		// the new one is found as tmux.
+		if exe, err := os.Readlink("/proc/" + strconv.Itoa(clientPID) + "/exe"); err == nil && liveExe(exe) {
 			return exe
 		}
 	}
@@ -126,15 +133,24 @@ func tmuxBinary(clientPID int, args []string) string {
 	return shell.Tmux()
 }
 
+// liveExe reports whether a process's executable, as /proc tells it, is
+// there still.
+func liveExe(exe string) bool {
+	return !strings.HasSuffix(exe, " (deleted)")
+}
+
 // foregroundOf returns a process of the foreground job of the terminal
-// shell runs in, 0 while the shell itself is in front.
-func foregroundOf(ctx context.Context, shell int) int {
-	out, err := exec.CommandContext(ctx, "ps", "-o", "tpgid=", "-p", strconv.Itoa(shell)).Output()
-	if err != nil {
+// pid runs in, 0 while a shell is in front. A pane started with its
+// program, as tmux new-window claude, has that program as pid, in front.
+func foregroundOf(pid int) int {
+	if pid <= 0 {
 		return 0
 	}
-	pg, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil || pg <= 0 || pg == shell {
+	pg := termGroup(pid)
+	if pg <= 0 {
+		return 0
+	}
+	if pg == pid && isShellName(procName(pid)) {
 		return 0
 	}
 	if m, ok := groupMember(pg); ok {
@@ -143,10 +159,25 @@ func foregroundOf(ctx context.Context, shell int) int {
 	return 0
 }
 
+// isShellName reports whether a process's name is a shell's: a login
+// shell's starts with -.
+func isShellName(name string) bool {
+	switch strings.TrimPrefix(name, "-") {
+	case "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "yash", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh":
+		return true
+	}
+	return false
+}
+
 // followTmux starts asking the server of the tmux client member, when it
 // is due and no ask is under way; s.mu is held.
 func (s *pane) followTmux(member int, now time.Time) {
 	if s.tmuxAsking || now.Sub(s.tmuxAsked) < tmuxEvery {
+		return
+	}
+	if s.d != nil && s.d.tmuxFollowed.Load() == 0 {
+		// No app shows what tmux shows: the last view stands till one
+		// comes (tmuxShown).
 		return
 	}
 	s.tmuxAsking, s.tmuxAsked = true, now
@@ -162,10 +193,11 @@ func (s *pane) followTmux(member int, now time.Time) {
 			s.tmuxKept = ""
 			return
 		}
-		if v.session != s.tmuxKept && isLysLinked(v.session) {
-			// A session Lys linked to show a window: tmux deletes it once
-			// no client shows it, set now that this one does (set before
-			// a client attached, tmux would delete it at once).
+		if v.session != s.tmuxKept {
+			// A view Lys made to show a window: tmux deletes it once no
+			// client shows it, set now that this one does (set before a
+			// client attached, tmux would delete it at once). keepLinked
+			// leaves a session that is no view alone.
 			s.tmuxKept = v.session
 			go keepLinked(v.bin, v.socket, v.session)
 		}
@@ -180,7 +212,22 @@ func (s *pane) followTmux(member int, now time.Time) {
 // tmuxShown returns the view of the tmux pane the client shows, while it
 // is fresh; s.mu is held.
 func (s *pane) tmuxShown(now time.Time) (tmuxView, bool) {
-	if s.tmux.at.IsZero() || now.Sub(s.tmux.at) > tmuxFresh {
+	if s.tmux.at.IsZero() {
+		return tmuxView{}, false
+	}
+	// Unasked while no app follows, the view ages only from when one came:
+	// else the agent in tmux would seem to end, and start again after.
+	since := s.tmux.at
+	if s.d != nil {
+		followed := s.d.tmuxFollowed.Load()
+		if followed == 0 {
+			return s.tmux, true
+		}
+		if t := time.UnixMilli(followed); t.After(since) {
+			since = t
+		}
+	}
+	if now.Sub(since) > tmuxFresh {
 		return tmuxView{}, false
 	}
 	return s.tmux, true

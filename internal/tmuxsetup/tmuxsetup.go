@@ -21,11 +21,12 @@ import (
 //go:embed all:files
 var files embed.FS
 
-// Snapshot is when files was copied from Lys 1.x's tmux folder: the time
-// of its last commit there (kero 02dae4e). The extracted files carry it,
+// Snapshot is when files last changed: first copied from Lys 1.x's tmux
+// folder (kero 02dae4e), then changed here in Lys 2.0.5 (views' names in
+// the pane records, writing through links). The extracted files carry it,
 // as the script keeps an installed program newer than its own copy, and
-// says when one is older: set it anew with every copy.
-var Snapshot = time.Unix(1798196857, 0)
+// says when one is older: set it anew with every change.
+var Snapshot = time.Unix(1798451590, 0)
 
 // Item is a line of the script's report: a piece, its state (ok,
 // missing, needed, done, error, …) and what to say of it.
@@ -91,10 +92,7 @@ func Run(ctx context.Context, mode string, o Options, env []string) ([]Item, err
 	// Cloning the plugins from GitHub on a slow host takes a while.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/bash", append([]string{filepath.Join(dir, "tmux", "kero-tmux-setup"), mode}, o.args()...)...)
-	cmd.Env = env
-	cmd.Stdin = nil
-	out, runErr := cmd.CombinedOutput()
+	out, runErr := runScript(ctx, filepath.Join(dir, "tmux", "kero-tmux-setup"), append([]string{mode}, o.args()...), env)
 	items := Parse(string(out))
 	if runErr != nil && !hasResult(items) {
 		detail := strings.TrimSpace(string(out))
@@ -104,6 +102,18 @@ func Run(ctx context.Context, mode string, o Options, env []string) ([]Item, err
 		items = append(items, Item{Key: "result", State: "error", Detail: runErr.Error() + ": " + detail})
 	}
 	return items, nil
+}
+
+// runScript runs a bash script and returns what it printed. The context's
+// end kills the script with every process it started, and the wait for
+// their output is bounded, as git's is (internal/git).
+func runScript(ctx context.Context, script string, args, env []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/bin/bash", append([]string{script}, args...)...)
+	cmd.Env = env
+	cmd.Stdin = nil
+	ownGroup(cmd)
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.CombinedOutput()
 }
 
 func hasResult(items []Item) bool {

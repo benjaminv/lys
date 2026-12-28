@@ -99,3 +99,32 @@ func TestIdleTmuxViews(t *testing.T) {
 		t.Errorf("idle views %q, want idle and new", got)
 	}
 }
+
+// While no app follows, a tmux client's server is not asked, and the last
+// view stands; once one comes, it ages from then.
+func TestTmuxShownWhileNoAppFollows(t *testing.T) {
+	d := &Daemon{}
+	pn := &pane{d: d}
+	now := time.Now()
+	pn.tmux.at = now.Add(-time.Hour)
+	if _, ok := pn.tmuxShown(now); !ok {
+		t.Error("the last view went while no app follows")
+	}
+	pn.followTmux(1, now)
+	if pn.tmuxAsking {
+		t.Error("asked tmux while no app follows")
+	}
+	d.tmuxFollowed.Store(now.UnixMilli())
+	if _, ok := pn.tmuxShown(now.Add(time.Second)); !ok {
+		t.Error("the view went as the app came")
+	}
+	if _, ok := pn.tmuxShown(now.Add(tmuxFresh + time.Second)); ok {
+		t.Error("the view stands unasked after the app came")
+	}
+}
+
+func TestLiveExe(t *testing.T) {
+	if !liveExe("/usr/bin/tmux") || liveExe("/usr/bin/tmux (deleted)") {
+		t.Error("liveExe")
+	}
+}

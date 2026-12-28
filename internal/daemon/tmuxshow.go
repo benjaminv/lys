@@ -155,10 +155,10 @@ func (d *Daemon) tmuxNew(p proto.TmuxNewParams) (proto.Session, error) {
 	const format = "#{window_index}\t#{pane_id}"
 	var out string
 	var err error
-	if _, has := tmux("has-session", "-t", "="+session); has == nil {
-		out, err = tmux("new-window", "-d", "-P", "-F", format, "-t", "="+session+":", "-c", dir)
+	if _, has := tmux("has-session", "-t", shell.TmuxArg("="+session)); has == nil {
+		out, err = tmux("new-window", "-d", "-P", "-F", format, "-t", "="+session+":", "-c", shell.TmuxArg(dir))
 	} else {
-		out, err = tmux("new-session", "-d", "-P", "-F", format, "-s", session, "-c", dir)
+		out, err = tmux("new-session", "-d", "-P", "-F", format, "-s", shell.TmuxArg(session), "-c", shell.TmuxArg(dir))
 	}
 	if err != nil {
 		return proto.Session{}, fmt.Errorf("tmux: %s", out)
@@ -169,7 +169,7 @@ func (d *Daemon) tmuxNew(p proto.TmuxNewParams) (proto.Session, error) {
 		return proto.Session{}, fmt.Errorf("tmux: %s", out)
 	}
 	if run := strings.TrimSpace(p.Run); run != "" {
-		if out, err := tmux("send-keys", "-t", pane, "-l", "--", run, ";", "send-keys", "-t", pane, "Enter"); err != nil {
+		if out, err := tmux("send-keys", "-t", pane, "-l", "--", shell.TmuxArg(run), ";", "send-keys", "-t", pane, "Enter"); err != nil {
 			return proto.Session{}, fmt.Errorf("tmux: %s", out)
 		}
 	}
@@ -195,7 +195,7 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		}
 		// A name such as -x is no option. The mark tells the list the
 		// name was given here, to show over the agent's title.
-		args = []string{"rename-window", "-t", p.Pane, "--", name, ";", "set-option", "-w", "-t", p.Pane, "@lys_named", "1"}
+		args = []string{"rename-window", "-t", p.Pane, "--", shell.TmuxArg(name), ";", "set-option", "-w", "-t", p.Pane, "@lys_named", "1"}
 	case "close":
 		args = []string{"kill-window", "-t", p.Pane}
 	case "move":
@@ -203,19 +203,20 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		if to == "" {
 			return errors.New("tmux.window: no session to move to")
 		}
-		// To the end of the session, at the next free index.
-		args = []string{"move-window", "-s", p.Pane, "-t", "=" + to + ":"}
+		// To the end of the session, at the next free index. -d: no
+		// session changes window for it (keepWindows).
+		args = []string{"move-window", "-d", "-s", p.Pane, "-t", shell.TmuxArg("=" + to + ":")}
 	case "place":
 		if !strings.HasPrefix(p.Target, "%") || p.Target == p.Pane {
 			return fmt.Errorf("tmux.window: %q is no other tmux pane", p.Target)
 		}
 		// move-window takes windows, not panes: their ids, which stay as
 		// the indexes around them shift.
-		src, err := d.tmuxWindowID(bin, p.Pane)
+		src, err := tmuxWindowOf(bin, hostTmux(), p.Pane)
 		if err != nil {
 			return err
 		}
-		dst, err := d.tmuxWindowID(bin, p.Target)
+		dst, err := tmuxWindowOf(bin, hostTmux(), p.Target)
 		if err != nil {
 			return err
 		}
@@ -226,23 +227,73 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		if p.Before {
 			side = "-b"
 		}
-		args = []string{"move-window", side, "-s", src, "-t", dst}
+		args = []string{"move-window", "-d", side, "-s", src, "-t", dst}
 	default:
 		return fmt.Errorf("tmux.window: no action %q (rename, close, move, place)", p.Action)
+	}
+	if p.Action == "move" || p.Action == "place" {
+		before := tmuxCurrentWindows(bin)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).CombinedOutput(); err != nil {
+			return fmt.Errorf("tmux: %s", strings.TrimSpace(string(out)))
+		}
+		keepWindows(bin, before)
+		d.refreshTmux()
+		return nil
 	}
 	return d.runTmux(bin, args)
 }
 
-// tmuxWindowID returns the id (@n) of the window of a tmux pane.
-func (d *Daemon) tmuxWindowID(bin, pane string) (string, error) {
+// tmuxCurrentWindows returns the window (@n) each session of State.Tmux's
+// server shows.
+func tmuxCurrentWindows(bin string) map[string]string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "display-message", "-p", "-t", pane, "#{window_id}")...).Output()
-	id := strings.TrimSpace(string(out))
-	if err != nil || !strings.HasPrefix(id, "@") {
-		return "", fmt.Errorf("tmux: no window of pane %s", pane)
+	sep := shell.TmuxSep()
+	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-sessions", "-F", "#{window_id}"+sep+"#{session_name}")...).Output()
+	if err != nil {
+		return nil
 	}
-	return id, nil
+	cur := map[string]string{}
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		if w, s, ok := strings.Cut(line, sep); ok {
+			cur[s] = w
+		}
+	}
+	return cur
+}
+
+// keepWindows has each session that shows another window than before, as
+// one whose window moved shows the next, show that one again where it
+// still has it: a move takes no client or view off its window.
+func keepWindows(bin string, before map[string]string) {
+	if len(before) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	sep := shell.TmuxSep()
+	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-windows", "-a", "-F", "#{window_id}"+sep+"#{session_name}")...).Output()
+	if err != nil {
+		return
+	}
+	has := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		has[line] = true
+	}
+	var args []string
+	for s, w := range tmuxCurrentWindows(bin) {
+		if was := before[s]; was != "" && was != w && has[was+sep+s] {
+			if args != nil {
+				args = append(args, ";")
+			}
+			args = append(args, "select-window", "-t", shell.TmuxArg("="+s+":"+was))
+		}
+	}
+	if args != nil {
+		tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Run()
+	}
 }
 
 // runTmux runs a tmux command on State.Tmux's server, then lists its
@@ -253,11 +304,7 @@ func (d *Daemon) runTmux(bin string, args []string) error {
 	if out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).CombinedOutput(); err != nil {
 		return fmt.Errorf("tmux: %s", strings.TrimSpace(string(out)))
 	}
-	ws := listTmux()
-	d.mu.Lock()
-	d.tmuxWindows = ws
-	d.mu.Unlock()
-	d.changed()
+	d.refreshTmux()
 	return nil
 }
 
@@ -271,44 +318,132 @@ func (d *Daemon) tmuxSession(p proto.TmuxSessionParams) error {
 	if strings.TrimSpace(p.Session) == "" {
 		return errors.New("tmux.session: no session")
 	}
+	sessions, err := shell.TmuxSessions(bin, hostTmux())
+	if err != nil {
+		return fmt.Errorf("tmux: %v", err)
+	}
+	base, ok := shell.FindTmuxSession(sessions, p.Session)
+	if !ok {
+		return fmt.Errorf("tmux: no session %s", p.Session)
+	}
 	switch p.Action {
 	case "rename":
 		name := tmuxSessionName(p.Name)
 		if strings.TrimSpace(p.Name) == "" {
 			return errors.New("tmux.session: no name")
 		}
-		return d.runTmux(bin, []string{"rename-session", "-t", "=" + p.Session, "--", name})
+		// Its views take the new name too, as the app knows them by it.
+		args := []string{"rename-session", "-t", shell.TmuxArg("=" + p.Session), "--", shell.TmuxArg(name)}
+		taken := shell.TmuxNames(sessions)
+		for _, v := range viewsOf(base, sessions) {
+			to := shell.TmuxLinked(name, taken)
+			taken = append(taken, to)
+			args = append(args, ";", "rename-session", "-t", shell.TmuxArg("="+v), "--", shell.TmuxArg(to))
+		}
+		if err := d.runTmux(bin, args); err != nil {
+			return err
+		}
+		d.tmuxRenamed(p.Session, name)
+		return nil
 	case "kill":
-		// The linked sessions Lys shows its windows in hold them too:
-		// they go with it.
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-sessions", "-F", "#{session_name}\t#{session_group}")...).Output()
-		cancel()
-		if err != nil {
-			return fmt.Errorf("tmux: %v", err)
-		}
-		group := ""
-		names := map[string]string{}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			n, g, _ := strings.Cut(line, "\t")
-			names[n] = g
-			if n == p.Session {
-				group = g
-			}
-		}
-		if _, ok := names[p.Session]; !ok {
-			return fmt.Errorf("tmux: no session %s", p.Session)
-		}
-		args := []string{"kill-session", "-t", "=" + p.Session}
-		for n, g := range names {
-			// Its views, not a session of the user's named as one.
-			if n != p.Session && group != "" && g == group && isLinkedSession(n) && (!isLysLinked(n) || isLysView(n, names)) {
-				args = append(args, ";", "kill-session", "-t", "="+n)
-			}
+		// The views Lys shows its windows in hold them too: they go with it.
+		args := []string{"kill-session", "-t", shell.TmuxArg("=" + p.Session)}
+		for _, v := range groupViews(base, sessions) {
+			args = append(args, ";", "kill-session", "-t", shell.TmuxArg("="+v))
 		}
 		return d.runTmux(bin, args)
 	}
 	return fmt.Errorf("tmux.session: no action %q (rename, kill)", p.Action)
+}
+
+// viewsOf returns the views Lys made of base: marked with its id, or made
+// before 2.0.5, named after it in its group.
+func viewsOf(base shell.TmuxSession, sessions []shell.TmuxSession) []string {
+	var names []string
+	for _, s := range sessions {
+		if s.Name != base.Name && base.Group != "" && s.Group == base.Group && viewBase(s.Name, sessions) == base.Name {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// groupViews returns the views Lys made in base's group that no other
+// session of the user's shows: with base gone, they would hold its
+// windows. A view made before 2.0.5 is known by its name only: one named
+// after a session no longer there, as base before a rename, is taken too.
+func groupViews(base shell.TmuxSession, sessions []shell.TmuxSession) []string {
+	if base.Group == "" {
+		return nil
+	}
+	var names []string
+	for _, s := range sessions {
+		if s.Name == base.Name || s.Group != base.Group {
+			continue
+		}
+		if b := viewBase(s.Name, sessions); b != "" {
+			if b == base.Name {
+				names = append(names, s.Name)
+			}
+			continue
+		}
+		if s.View != "" {
+			// Its session gone: it shows base's windows now.
+			names = append(names, s.Name)
+			continue
+		}
+		if suffix, ok := lysLinkSuffix(s.Name); ok {
+			if _, there := shell.FindTmuxSession(sessions, strings.TrimSuffix(s.Name, suffix)); !there {
+				names = append(names, s.Name)
+			}
+		} else if isLinkedSession(s.Name) {
+			// Kero's, name-kero-ab12.
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// tmuxRenamed has the sessions that show a window of the tmux session
+// from show it as to, its new name, when they run again, as on a restore.
+func (d *Daemon) tmuxRenamed(from, to string) {
+	d.mu.Lock()
+	changed := false
+	for _, s := range d.sessions {
+		for _, pn := range s.panes {
+			pn.mu.Lock()
+			if i := tmuxCommandSession(pn.info.Command); i > 0 && pn.info.Command[i] == from {
+				pn.info.Command = slices.Clone(pn.info.Command)
+				pn.info.Command[i] = to
+				changed = true
+			}
+			pn.mu.Unlock()
+		}
+	}
+	d.mu.Unlock()
+	if changed {
+		d.save()
+	}
+}
+
+// tmuxCommandSession returns where the tmux session is in the command of
+// a pane tmux.show started (lys __tmux [-L x] [--bar c] session index
+// [pane]), 0 for another command.
+func tmuxCommandSession(cmd []string) int {
+	if len(cmd) < 2 || cmd[1] != "__tmux" {
+		return 0
+	}
+	i := 2
+	if i+1 < len(cmd) && cmd[i] == "-L" {
+		i += 2
+	}
+	if i+1 < len(cmd) && cmd[i] == "--bar" {
+		i += 2
+	}
+	if i+1 >= len(cmd) {
+		return 0
+	}
+	return i
 }
 
 // tmuxSessionName makes a name tmux takes for a session: it gives . and :
@@ -362,75 +497,116 @@ func (d *Daemon) tmuxViewer(viewer string) (proto.Session, *pane, tmuxView, bool
 }
 
 // switchTmux changes the window the client of v shows to p's. A client
-// alone on a linked session changes window in place; another moves to a
-// new linked session, which tmux deletes once no client shows it.
+// alone on a view of the window's session changes window in place;
+// another moves to a new view, which tmux deletes once no client shows it.
 func switchTmux(v tmuxView, p proto.TmuxShowParams) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	// tmux stops at a failed command: without this, new-session -t on a
-	// session gone since the list makes a new, empty group of the name.
-	args := append([]string{}, v.socket...)
-	args = append(args, "has-session", "-t", "="+p.Session)
-	groups := shell.TmuxGroups(v.bin, v.socket)
-	inPlace := v.clients == 1 && isLinkedTo(v.session, p.Session) && isLysView(v.session, groups) &&
-		groups[v.session] == groups[p.Session]
-	var taken []string
-	for name := range groups {
-		taken = append(taken, name)
+	sessions, err := shell.TmuxSessions(v.bin, v.socket)
+	if err != nil {
+		return fmt.Errorf("tmux: %v", err)
 	}
-	head := args
-	// Another view made at the same moment may take the name this read as
-	// free: this takes the next.
-	for range 20 {
-		args := slices.Clone(head)
-		target := v.session
-		if inPlace {
-			args = append(args, ";", "select-window", "-t", "="+v.session+":"+strconv.Itoa(p.Index))
-		} else {
-			target = shell.TmuxLinked(p.Session, taken)
-			args = append(args,
-				";", "new-session", "-d", "-t", "="+p.Session, "-s", target,
-				";", "select-window", "-t", "="+target+":"+strconv.Itoa(p.Index),
-				";", "switch-client", "-c", v.tty, "-t", "="+target)
+	base, ok := shell.FindTmuxSession(sessions, p.Session)
+	if !ok {
+		return fmt.Errorf("tmux: no session %s", p.Session)
+	}
+	// The window by its id, which stays as indexes around it shift; by its
+	// index, read a while ago, only when its pane is not known.
+	window := strconv.Itoa(p.Index)
+	if p.Pane != "" {
+		if id, err := tmuxWindowOf(v.bin, v.socket, p.Pane); err == nil {
+			window = id
 		}
+	}
+	// Selecting a pane changes its window's, never a session's window. The
+	// bar's colour is last, so that tmux stops at nothing that matters
+	// should it fail.
+	rest := func(target string) []string {
+		var args []string
 		if p.Pane != "" {
-			// Selecting a pane changes its window's, never a session's window.
 			args = append(args, ";", "select-pane", "-t", p.Pane)
 		}
-		// Last, so that tmux stops at nothing that matters should it fail.
 		if style := shell.TmuxBar(p.Bar); style != "" {
 			args = append(args, ";", "set-option", "-t", "="+target+":", "status-style", style)
 		}
-		out, err := tmuxCommand(ctx, v.bin, args...).CombinedOutput()
-		if err == nil {
-			return nil
-		}
-		if inPlace || !strings.Contains(string(out), "duplicate session") {
+		return args
+	}
+	run := func(args []string) ([]byte, error) {
+		return tmuxCommand(ctx, v.bin, append(slices.Clone(v.socket), args...)...).CombinedOutput()
+	}
+	if v.clients == 1 && viewBase(v.session, sessions) == base.Name {
+		// The client alone on a view of the session: in place.
+		args := []string{"has-session", "-t", shell.TmuxArg("=" + p.Session), ";", "select-window", "-t", "=" + v.session + ":" + window}
+		if out, err := run(append(args, rest(v.session)...)); err != nil {
 			return errors.New(strings.TrimSpace(string(out)))
 		}
-		taken = append(taken, target)
+		return nil
 	}
-	return errors.New("no free name for a view of " + p.Session)
+	_, err = shell.TmuxMakeView(run, sessions, base, func(target string) []string {
+		args := []string{"select-window", "-t", "=" + target + ":" + window, ";", "switch-client", "-c", v.tty, "-t", "=" + target}
+		return append(args, rest(target)...)
+	})
+	return err
 }
 
-// isLysView reports whether a session is a view Lys made: named as one,
-// and in the group of the session it is named after. A session of the
-// user's that only ends as a view's name would, as notes-lys, is none,
-// and never deleted for having no client.
-func isLysView(name string, groups map[string]string) bool {
+// tmuxWindowOf returns the id (@n) of the window of a tmux pane.
+func tmuxWindowOf(bin string, socket []string, pane string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := tmuxCommand(ctx, bin, append(slices.Clone(socket), "display-message", "-p", "-t", pane, "#{window_id}")...).Output()
+	id := strings.TrimSpace(string(out))
+	if err != nil || !strings.HasPrefix(id, "@") {
+		return "", fmt.Errorf("tmux: no window of pane %s", pane)
+	}
+	return id, nil
+}
+
+// isLysView reports whether a session is a view Lys made: marked as one
+// (@lys_view, since 2.0.5); or, made before, named as one and in the group
+// of the session it is named after. A session of the user's that only
+// ends as a view's name would, as notes-lys, is none, and never deleted
+// for having no client.
+func isLysView(name string, sessions []shell.TmuxSession) bool {
+	s, ok := shell.FindTmuxSession(sessions, name)
+	if !ok || s.Group == "" {
+		return false
+	}
+	if s.View != "" {
+		return true
+	}
 	suffix, ok := lysLinkSuffix(name)
 	if !ok {
 		return false
 	}
-	group := groups[name]
-	return group != "" && groups[strings.TrimSuffix(name, suffix)] == group
+	b, ok := shell.FindTmuxSession(sessions, strings.TrimSuffix(name, suffix))
+	return ok && b.Group == s.Group
 }
 
-// keepLinked has tmux delete a linked session once no client shows it.
-// keep-group (tmux 3.4) keeps it while it is the last of its group; older
-// tmux takes on.
+// viewBase returns the session a view Lys made shows, "" for a session
+// that is no view: by the view's mark, else by its name.
+func viewBase(name string, sessions []shell.TmuxSession) string {
+	s, ok := shell.FindTmuxSession(sessions, name)
+	if !ok || !isLysView(name, sessions) {
+		return ""
+	}
+	if s.View != "" {
+		for _, b := range sessions {
+			if b.ID == s.View && b.Group == s.Group && b.View == "" {
+				return b.Name
+			}
+		}
+		return ""
+	}
+	suffix, _ := lysLinkSuffix(name)
+	return strings.TrimSuffix(name, suffix)
+}
+
+// keepLinked has tmux delete a view once no client shows it. keep-group
+// (tmux 3.4) keeps it while it is the last of its group; older tmux takes
+// on.
 func keepLinked(bin string, socket []string, linked string) {
-	if !isLysView(linked, shell.TmuxGroups(bin, socket)) {
+	sessions, err := shell.TmuxSessions(bin, socket)
+	if err != nil || !isLysView(linked, sessions) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -441,25 +617,4 @@ func keepLinked(bin string, socket []string, linked string) {
 	if set("keep-group") != nil {
 		set("on")
 	}
-}
-
-// isLysLinked reports whether a session is one Lys linked to another's
-// (name-lys, name-lys-2, or before 2.0.1 name-lys-ab12), which tmux.show
-// makes.
-func isLysLinked(name string) bool {
-	_, ok := lysLinkSuffix(name)
-	return ok
-}
-
-// isLinkedTo reports whether name is a session Lys or Kero linked to
-// session's.
-func isLinkedTo(name, session string) bool {
-	rest, ok := strings.CutPrefix(name, session)
-	if !ok || !isLinkedSession(name) {
-		return false
-	}
-	if suffix, ok := lysLinkSuffix(name); ok && suffix == rest {
-		return true
-	}
-	return len(rest) == len("-kero-ab12") && strings.HasPrefix(rest, "-kero-")
 }

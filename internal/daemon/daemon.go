@@ -57,6 +57,15 @@ type Daemon struct {
 	subs       map[*controlConn]struct{}
 	// tmuxWindows is the host's tmux windows, as tmuxLoop last saw them.
 	tmuxWindows []proto.TmuxWindow
+	// tmuxSeq counts the lists begun, tmuxShown is the one tmuxWindows
+	// is: an older list never replaces a newer one.
+	tmuxSeq, tmuxShown uint64
+	// tmuxNow asks tmuxLoop for a list at once, as the first app comes.
+	tmuxNow chan struct{}
+	// tmuxFollowed is when the first of the apps now following came, in
+	// unix ms, 0 while none follows: tmux clients' servers are asked only
+	// while one does (tmux.go).
+	tmuxFollowed atomic.Int64
 	// forwards is how the port forwards stand (forwards.go).
 	forwards []proto.ForwardState
 	// watchers are the connections that follow the state and notices,
@@ -186,6 +195,7 @@ func Run(opts Options) error {
 	d := &Daemon{
 		dir: dir, exe: exe, opts: opts, started: time.Now(), log: lg,
 		subs:     map[*controlConn]struct{}{},
+		tmuxNow:  make(chan struct{}, 1),
 		watchers: map[*controlConn]struct{}{},
 		clients:  map[*proto.ClientInfo]struct{}{},
 		panes:    map[string]*pane{},
@@ -911,6 +921,9 @@ func (d *Daemon) serveControl(conn net.Conn, r *bufio.Reader) {
 		d.mu.Lock()
 		delete(d.subs, c)
 		delete(d.watchers, c)
+		if len(d.subs) == 0 {
+			d.tmuxFollowed.Store(0)
+		}
 		d.mu.Unlock()
 	}()
 	go func() {

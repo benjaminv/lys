@@ -41,6 +41,13 @@ func (d *Daemon) call(c *controlConn, method string, raw json.RawMessage) (any, 
 		if method == "watch" {
 			d.watchers[c] = struct{}{}
 		} else {
+			if len(d.subs) == 0 {
+				d.tmuxFollowed.Store(time.Now().UnixMilli())
+				select {
+				case d.tmuxNow <- struct{}{}:
+				default:
+				}
+			}
 			d.subs[c] = struct{}{}
 		}
 		st := d.stateLocked()

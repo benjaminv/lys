@@ -40,3 +40,13 @@ func groupMember(pg int) (int, bool) {
 	}
 	return pg, true
 }
+
+// termGroup returns the foreground process group of pid's terminal, as
+// ps -o tpgid= tells, without starting ps.
+func termGroup(pid int) int {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0
+	}
+	return int(kp.Eproc.Tpgid)
+}
