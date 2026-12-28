@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,9 +43,12 @@ func (d *Daemon) renameClaudeTmux(bin, pane, name string) {
 		sep := shell.TmuxSep()
 		// Copy mode or a menu takes keys as tmux's, and synchronized panes
 		// would send them to the window's other panes too.
-		state, err := run("display-message", "-p", "-t", pane, "#{pane_in_mode}"+sep+"#{pane_synchronized}"+sep+"#{@lys_agent_state}"+sep+"#{pane_title}")
+		state, err := run("display-message", "-p", "-t", pane, "#{pane_in_mode}"+sep+"#{pane_synchronized}"+sep+"#{@lys_agent_state}"+sep+"#{pane_title}"+sep+"#{pane_width}")
 		f := strings.Split(strings.TrimRight(state, "\n"), sep)
-		if err != nil || len(f) != 4 || f[0] != "0" || f[1] == "1" {
+		if err != nil || len(f) != 5 || f[0] != "0" || f[1] == "1" {
+			return
+		}
+		if cols, err := strconv.Atoi(f[4]); err != nil || !renameFits(typed, cols) {
 			return
 		}
 		screen, err := run("capture-pane", "-p", "-t", pane)

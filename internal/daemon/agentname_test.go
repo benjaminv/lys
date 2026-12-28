@@ -63,6 +63,12 @@ func TestClaudePromptEmptySnapshot(t *testing.T) {
 	}
 }
 
+func TestRenameFits(t *testing.T) {
+	if !renameFits("/rename ab", 13) || renameFits("/rename ab", 12) || renameFits("/rename é", 12) {
+		t.Error("wrong fit")
+	}
+}
+
 func TestRenameTyped(t *testing.T) {
 	if got := renameTyped(" a\nb\tc\x1b "); got != "/rename a b c" {
 		t.Errorf("got %q", got)

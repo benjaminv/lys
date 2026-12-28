@@ -32,6 +32,20 @@ func renameTyped(name string) string {
 	return "/rename " + name
 }
 
+// renameFits reports whether "❯ typed" fits on one line of a terminal
+// cols wide: a wrapped line reads as no box, which leaves the text there
+// without its Enter. A character outside ASCII counts as two columns.
+func renameFits(typed string, cols int) bool {
+	w := 2
+	for _, r := range typed {
+		w++
+		if r >= 0x80 {
+			w++
+		}
+	}
+	return w < cols
+}
+
 // claudePrompt returns what Claude's input box holds, from the screen as
 // escape sequences with colours (a terminal's snapshot, tmux's
 // capture-pane -e): its last ❯ line without the dim suggestion Claude
@@ -161,7 +175,7 @@ func (d *Daemon) renameClaudePanes(id, name string) {
 		pn.mu.Lock()
 		proc := pn.proc
 		ok := proc != nil && pn.term != nil && pn.info.Agent == "claude" && pn.info.Status == proto.Idle &&
-			pn.info.Tmux == "" && pn.tmux.at.IsZero() && claudePromptEmpty(string(pn.term.Snapshot()))
+			pn.info.Tmux == "" && pn.tmux.at.IsZero() && renameFits(typed, pn.info.Cols) && claudePromptEmpty(string(pn.term.Snapshot()))
 		pn.mu.Unlock()
 		if !ok {
 			continue
