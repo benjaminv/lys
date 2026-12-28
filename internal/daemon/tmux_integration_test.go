@@ -309,3 +309,36 @@ func TestSleepProcess(t *testing.T) {
 	time.Sleep(30 * time.Second)
 	os.Exit(0)
 }
+
+// Moving or placing a window takes no session off the window it shows.
+func TestTmuxWindowMoveAndPlaceKeepWindows(t *testing.T) {
+	tmux := tmuxServer(t)
+	a := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
+	b := tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=main:")
+	c := tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=main:")
+	tmux("new-session", "-d", "-t", "=main", "-s", "main-lys")
+	tmux("select-window", "-t", b)
+	tmux("select-window", "-t", "=main-lys:1")
+	other := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "other")
+	shows := func(s string) string { return tmux("display-message", "-p", "-t", "="+s+":", "#{pane_id}") }
+	if shows("main") != a || shows("main-lys") != b {
+		t.Fatalf("main shows %s, its view %s", shows("main"), shows("main-lys"))
+	}
+	d := &Daemon{}
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: b, Action: "place", Target: c}); err != nil {
+		t.Fatal(err)
+	}
+	if shows("main") != a || shows("main-lys") != b {
+		t.Errorf("after place: main shows %s, its view %s", shows("main"), shows("main-lys"))
+	}
+	bi, _ := strconv.Atoi(tmux("display-message", "-p", "-t", b, "#{window_index}"))
+	if ci, _ := strconv.Atoi(tmux("display-message", "-p", "-t", c, "#{window_index}")); bi < ci {
+		t.Errorf("placed at %d, before %d", bi, ci)
+	}
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: c, Action: "move", Name: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if shows("main") != a || shows("main-lys") != b || shows("other") != other {
+		t.Errorf("after move: main shows %s, its view %s, other %s", shows("main"), shows("main-lys"), shows("other"))
+	}
+}

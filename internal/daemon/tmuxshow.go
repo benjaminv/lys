@@ -203,8 +203,9 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		if to == "" {
 			return errors.New("tmux.window: no session to move to")
 		}
-		// To the end of the session, at the next free index.
-		args = []string{"move-window", "-s", p.Pane, "-t", "=" + to + ":"}
+		// To the end of the session, at the next free index. -d: no
+		// session changes window for it (keepWindows).
+		args = []string{"move-window", "-d", "-s", p.Pane, "-t", shell.TmuxArg("=" + to + ":")}
 	case "place":
 		if !strings.HasPrefix(p.Target, "%") || p.Target == p.Pane {
 			return fmt.Errorf("tmux.window: %q is no other tmux pane", p.Target)
@@ -226,11 +227,73 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		if p.Before {
 			side = "-b"
 		}
-		args = []string{"move-window", side, "-s", src, "-t", dst}
+		args = []string{"move-window", "-d", side, "-s", src, "-t", dst}
 	default:
 		return fmt.Errorf("tmux.window: no action %q (rename, close, move, place)", p.Action)
 	}
+	if p.Action == "move" || p.Action == "place" {
+		before := tmuxCurrentWindows(bin)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).CombinedOutput(); err != nil {
+			return fmt.Errorf("tmux: %s", strings.TrimSpace(string(out)))
+		}
+		keepWindows(bin, before)
+		d.refreshTmux()
+		return nil
+	}
 	return d.runTmux(bin, args)
+}
+
+// tmuxCurrentWindows returns the window (@n) each session of State.Tmux's
+// server shows.
+func tmuxCurrentWindows(bin string) map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	sep := shell.TmuxSep()
+	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-sessions", "-F", "#{window_id}"+sep+"#{session_name}")...).Output()
+	if err != nil {
+		return nil
+	}
+	cur := map[string]string{}
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		if w, s, ok := strings.Cut(line, sep); ok {
+			cur[s] = w
+		}
+	}
+	return cur
+}
+
+// keepWindows has each session that shows another window than before, as
+// one whose window moved shows the next, show that one again where it
+// still has it: a move takes no client or view off its window.
+func keepWindows(bin string, before map[string]string) {
+	if len(before) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	sep := shell.TmuxSep()
+	out, err := tmuxCommand(ctx, bin, append(hostTmux(), "list-windows", "-a", "-F", "#{window_id}"+sep+"#{session_name}")...).Output()
+	if err != nil {
+		return
+	}
+	has := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		has[line] = true
+	}
+	var args []string
+	for s, w := range tmuxCurrentWindows(bin) {
+		if was := before[s]; was != "" && was != w && has[was+sep+s] {
+			if args != nil {
+				args = append(args, ";")
+			}
+			args = append(args, "select-window", "-t", shell.TmuxArg("="+s+":"+was))
+		}
+	}
+	if args != nil {
+		tmuxCommand(ctx, bin, append(hostTmux(), args...)...).Run()
+	}
 }
 
 // runTmux runs a tmux command on State.Tmux's server, then lists its
