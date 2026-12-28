@@ -22,13 +22,29 @@ Two rules come before every step below:
    [CLAUDE.md](CLAUDE.md) says: the final user-visible outcome only. Name
    settings as the app shows them (Settings › Hosts).
 
-3. Export the update signing key, without printing it:
+3. Commit the version and changelog, and check the tree is clean
+   (`git status --short` prints nothing). Build only from that commit,
+   so that the release's tag names the source of what ships.
+
+4. Test, and stop on any failure:
+
+   ```sh
+   TMPDIR=/private/tmp/lt go test -timeout 500s ./...
+   GOOS=linux go vet ./... && GOOS=windows go vet ./...
+   sh -n scripts/install-server.sh
+   ```
+
+   `TestNewSaysAGoneWorkingDirectory` in `internal/cli` is a known
+   failure inherited from Kero. The tmux tests run on a private tmux
+   server and skip without tmux.
+
+5. Export the update signing key, without printing it:
 
    ```sh
    export MYGO_UPDATER_PRIVATE_KEY="$(cat ~/.config/lys-release/mygo-update.key)"
    ```
 
-4. Build and sign the server build, for every platform:
+6. Build and sign the server build, for every platform:
 
    ```sh
    rm -rf build/server && sh scripts/build-server.sh
@@ -38,7 +54,7 @@ Two rules come before every step below:
    The second command writes a `.sig` and a `.sha256` beside each
    archive.
 
-5. Build the app, check its signature, and pack it:
+7. Build the app, check its signature, launch it once, and pack it:
 
    ```sh
    go tool mygo build -platform darwin/arm64 -skip-dmg -skip-notarize -o <dir>
@@ -47,19 +63,24 @@ Two rules come before every step below:
    COPYFILE_DISABLE=1 tar -czf Lys-darwin-arm64.app.tar.gz Lys.app
    ```
 
-6. Commit the version and changelog, then, once approved, switch `gh` to
-   the `benjaminv` account and push `lys-v2`:
+   Launch the built app with its own `LYS_HOME`, `LYS_SOCKET` and
+   `LYS_CONFIG` in a scratch folder, so that it never touches the Lys
+   you use.
+
+8. Once approved, switch `gh` to the `benjaminv` account, push `lys-v2`,
+   and check that its head is the commit you built:
 
    ```sh
    gh auth switch --user benjaminv
    git push origin lys-v2
    ```
 
-7. Write the release notes (see below) to a file, and create the
-   release:
+9. Write the release notes (see below) to a file, and create the
+   release on the commit you built (its full hash, not the branch, so
+   that a later commit can't move it):
 
    ```sh
-   gh release create lys2-v<version> --repo benjaminv/lys --target lys-v2 \
+   gh release create lys2-v<version> --repo benjaminv/lys --target <commit> \
      --latest --title "Lys <version>" --notes-file <notes> \
      <dir>/Lys-darwin-arm64.app.tar.gz \
      <dir>/lys-<version>-darwin-arm64.tar.gz \
@@ -74,7 +95,11 @@ Two rules come before every step below:
    pre-release is invisible to the app's updater and to
    `install-server.sh`.
 
-8. Switch `gh` back to the account you use otherwise.
+10. Check the release: GitHub's `releases/latest` names it, its
+    `update-darwin-arm64.json` has the new version, and a server `.sig`
+    downloads.
+
+11. Switch `gh` back to the account you use otherwise.
 
 ## Release notes
 
