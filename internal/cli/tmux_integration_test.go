@@ -4,6 +4,7 @@ package cli
 
 import (
 	"crypto/rand"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -30,8 +31,12 @@ func TestMakeTmuxView(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	t.Cleanup(func() { exec.Command(bin, append(socket, "kill-server")...).Run() })
 	tmux("new-session", "-d", "-s", "main")
+	path := tmux("display-message", "-p", "#{socket_path}")
+	t.Cleanup(func() {
+		exec.Command(bin, append(socket, "kill-server")...).Run()
+		os.Remove(path)
+	})
 	tmux("new-session", "-d", "-t", "=main", "-s", "old")
 	tmux("rename-session", "-t", "=main", "work")
 	tmux("kill-session", "-t", "=old")

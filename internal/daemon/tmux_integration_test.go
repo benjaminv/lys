@@ -38,9 +38,13 @@ func tmuxServer(t *testing.T) func(args ...string) string {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	t.Cleanup(func() { exec.Command(bin, "-L", name, "kill-server").Run() })
 	// A server without a session would exit at once.
 	run("new-session", "-d", "-s", "lys-test-keep", "-x", "80", "-y", "24")
+	socket := run("display-message", "-p", "#{socket_path}")
+	t.Cleanup(func() {
+		exec.Command(bin, "-L", name, "kill-server").Run()
+		os.Remove(socket)
+	})
 	return run
 }
 
