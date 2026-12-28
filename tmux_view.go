@@ -22,6 +22,11 @@ import (
 // The sessions the user hid fold under a line of their count.
 func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 	shown := a.tmuxShown(h)
+	// A window its host never lists in its new session, as one closed
+	// meanwhile, is not followed later, when another click showed another.
+	if a.tmuxFollow != "" && time.Since(a.tmuxFollowAt) > tmuxFollowFor {
+		a.tmuxFollow = ""
+	}
 	if f, ok := strings.CutPrefix(a.tmuxFollow, h.name+"\x00"); ok {
 		pane, to, _ := strings.Cut(f, "\x00")
 		for _, w := range h.tmux {
@@ -153,10 +158,14 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 	renaming := a.tmuxRenamingSes == sesKey
 	// Dragged, the heading takes its session to another place among the
 	// host's; a window dragged onto it goes to the session's end.
+	if a.tmuxMv.host == h && a.tmuxMv.session == session {
+		a.tmuxMvSeen = true
+	}
 	if !renaming && len(a.tmuxGroupsOf(h)) > 1 {
 		hdr.Drag(tmuxSesDrag{h, session})
 		if hdr.Dragging() {
 			a.tmuxMv.host, a.tmuxMv.session, a.tmuxMv.pane = h, session, ""
+			a.tmuxMvSeen = true
 			floating(hdr.Background(pal.popover), pal)
 		} else if a.tmuxMv.host == h && a.tmuxMv.session == session {
 			a.defer_(func() {
@@ -328,12 +337,16 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		row.Opacity(0.55)
 	}
 	renaming := a.tmuxRenaming == tmuxKey(h, w)
+	if a.tmuxMv.host == h && a.tmuxMv.pane == w.Pane {
+		a.tmuxMvSeen = true
+	}
 	// Dragged, the row takes its window before or after another; the row
 	// it is over shows where by a line.
 	if !renaming {
 		row.Drag(tmuxWinDrag{h, w.Pane, w.Session})
 		if row.Dragging() {
 			a.tmuxMv.host, a.tmuxMv.pane, a.tmuxMv.session = h, w.Pane, ""
+			a.tmuxMvSeen = true
 			floating(row.Background(pal.popover), pal)
 		} else if a.tmuxMv.host == h && a.tmuxMv.pane == w.Pane {
 			pane := w.Pane
@@ -544,6 +557,9 @@ func (a *App) tmuxShowDone(h *host, gen int, w proto.TmuxWindow, s proto.Session
 		}
 	}
 }
+
+// tmuxFollowFor is how long a window moved is followed to its new session.
+const tmuxFollowFor = 10 * time.Second
 
 // tmuxSlow is how long a host may take to show a window before the user
 // hears it is not answering.

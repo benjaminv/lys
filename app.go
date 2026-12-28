@@ -168,9 +168,11 @@ type App struct {
 	tmuxRenaming    string      // the tmuxKey of the window whose name is edited: pane ids repeat across hosts
 	tmuxRenamingSes string      // the host:session whose tmux session's name is edited
 	tmuxFollow      string      // a tmux pane on screen moved to another session: shown there once listed
+	tmuxFollowAt    time.Time   // when, as it expires (tmuxFollowFor)
 	projMove        projectMove // the project dragged in the sidebar
 	tmuxMv          tmuxMove    // the tmux window or session dragged, as this frame finds it
 	tmuxMvShown     tmuxMove    // as the last frame found it, which this one shows
+	tmuxMvSeen      bool        // the row or heading dragged showed this frame
 
 	renameFrames int
 	chrome       chrome // where the sidebar's animation puts things

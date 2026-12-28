@@ -260,7 +260,7 @@ func (a *App) placeTmuxWindow(h *host, pane, target string, before bool) {
 			return
 		}
 		if onScreen && to != "" {
-			a.tmuxFollow = h.name + "\x00" + pane + "\x00" + to
+			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+to, time.Now()
 		}
 	})
 }
@@ -276,7 +276,7 @@ func (a *App) moveTmuxWindow(h *host, pane, session string) {
 		// tmux moves the client that showed it to another window: it
 		// follows the window.
 		if onScreen {
-			a.tmuxFollow = h.name + "\x00" + pane + "\x00" + session
+			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+session, time.Now()
 		}
 	})
 }

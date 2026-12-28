@@ -436,3 +436,20 @@ func TestFoldedNeedsYou(t *testing.T) {
 		t.Errorf("%d needs-you counts, want box's and the hidden line's: %q", n, tt.Texts())
 	}
 }
+
+// A drag whose row went ends, and a window moved is followed for a while
+// only.
+func TestTmuxDragFollowExpire(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	tt := ui.NewTester(a.view, 1100, 700)
+	a.tmuxMv = tmuxMove{host: h, pane: "%9"}
+	a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00%9\x00board", time.Now().Add(-time.Minute)
+	tt.Frame()
+	tt.Frame()
+	if a.tmuxMv != (tmuxMove{}) {
+		t.Errorf("the drag of a row gone stays: %+v", a.tmuxMv)
+	}
+	if a.tmuxFollow != "" {
+		t.Errorf("an old follow stays: %q", a.tmuxFollow)
+	}
+}

@@ -327,6 +327,12 @@ func (a *App) sidebar(c *ui.Context, pal *palette, bar ui.TitleBar) {
 		// this frame's groups find it again.
 		at := a.projMove.at
 		a.projMove.at = -1
+		// A drag whose row went, as a window closed or a session folded
+		// meanwhile, ends: nothing else would end it.
+		if a.tmuxMv != (tmuxMove{}) && !a.tmuxMvSeen {
+			a.tmuxMv = tmuxMove{}
+		}
+		a.tmuxMvSeen = false
 		a.tmuxMvShown = a.tmuxMv
 		a.tmuxMv.target = ""
 		// Each machine under its heading, once there are others than this
