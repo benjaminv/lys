@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -15,6 +16,10 @@ func ownGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	setDeathSignal(cmd.SysProcAttr)
 }
+
+// holdForward: a forward's ssh left by a kerod that died is found by
+// killOrphanForwards here.
+func holdForward(*os.Process) {}
 
 // isOrphanForward reports whether a process is a forward's ssh whose
 // kerod is gone: init's child, run with forwardArgs.

@@ -220,6 +220,7 @@ func runForward(ctx context.Context, f settings.Forward, open func()) forwardRes
 	if err := cmd.Start(); err != nil {
 		return forwardResult{reason: err.Error()}
 	}
+	holdForward(cmd.Process)
 	noteForwardPID(cmd.Process.Pid, true)
 	defer noteForwardPID(cmd.Process.Pid, false)
 	done := make(chan error, 1)
