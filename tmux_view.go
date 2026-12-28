@@ -193,35 +193,13 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 				action:  locales.TmuxKillSession(),
 				destroy: true,
 				run: func() {
-					// The sessions that showed its windows end with it,
-					// not as shells left in a project.
-					panes := map[string]bool{}
-					for _, w := range ws {
-						panes[w.Pane] = true
-					}
-					var viewers []string
-					for i := range a.st.Sessions {
-						s := &a.st.Sessions[i]
-						if a.hostOf(s.ID) != h || !tmuxViewer(s) {
-							continue
-						}
-						for _, p := range s.Panes {
-							if panes[p.Tmux] {
-								viewers = append(viewers, s.ID)
-								break
-							}
-						}
-					}
+					viewers := a.tmuxViewers(h, ws)
 					a.callOn(h, "tmux.session", proto.TmuxSessionParams{Session: session, Action: "kill"}, func(err error) {
 						if err != nil {
 							a.toast(err.Error())
 							return
 						}
-						a.hideTmux(h, session, false)
-						a.dropTmuxOrder(h, session)
-						for _, id := range viewers {
-							a.endSession(id, proto.CloseParams{ID: id})
-						}
+						a.tmuxSessionKilled(h, session, viewers)
 					})
 				},
 			}
@@ -249,11 +227,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 							return
 						}
 						// As kerod named it.
-						a.renameTmuxOrder(h, session, tmuxSafeName(nm))
-						if hiddenNow {
-							a.hideTmux(h, session, false)
-							a.hideTmux(h, tmuxSafeName(nm), true)
-						}
+						a.renameTmuxSession(h, session, tmuxSafeName(nm))
 					})
 				}
 				a.focusTerminal()
@@ -279,6 +253,38 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 	}
 	for _, w := range ws {
 		a.tmuxRow(c, pal, h, w, w.Pane == shown, n)
+	}
+}
+
+// tmuxViewers are the sessions of the host that show one of the windows.
+func (a *App) tmuxViewers(h *host, ws []proto.TmuxWindow) []string {
+	panes := map[string]bool{}
+	for _, w := range ws {
+		panes[w.Pane] = true
+	}
+	var viewers []string
+	for i := range a.st.Sessions {
+		s := &a.st.Sessions[i]
+		if a.hostOf(s.ID) != h || !tmuxViewer(s) {
+			continue
+		}
+		for _, p := range s.Panes {
+			if panes[p.Tmux] {
+				viewers = append(viewers, s.ID)
+				break
+			}
+		}
+	}
+	return viewers
+}
+
+// tmuxSessionKilled follows a tmux session killed in Lys: what the
+// sidebar kept of it is forgotten, and the sessions that showed its
+// windows end with it, not as shells left in a project.
+func (a *App) tmuxSessionKilled(h *host, session string, viewers []string) {
+	a.forgetTmuxSession(h.name, session)
+	for _, id := range viewers {
+		a.endSession(id, proto.CloseParams{ID: id})
 	}
 }
 

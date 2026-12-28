@@ -151,6 +151,9 @@ type App struct {
 	tmuxReady    map[string]bool               // the hosts whose first state since connecting came (setState)
 	tmuxNotice   func(title string)            // for tests: takes the notifications instead
 	tmuxShowFn   func(*host, proto.TmuxWindow) // for tests: takes showTmux's windows instead
+	// tmuxGone are the tmux sessions the sidebar kept something of, by
+	// host:session, since when their host lists them no more.
+	tmuxGone map[string]time.Time
 	// sshCheck are the hosts an earlier version imported from
 	// ~/.ssh/config that this launch checks once (sshhosts.go).
 	sshCheck map[string]bool
@@ -411,6 +414,7 @@ func (a *App) setState(h *host, st proto.State) {
 	}
 	a.notify(first)
 	a.tmuxStateCame(h)
+	a.pruneTmuxPrefs(h, time.Now())
 	if hostFirst {
 		a.checkedSSHHost(h, len(st.Sessions) > 0 || len(st.Projects) > 0 || len(st.Tmux) > 0)
 	}

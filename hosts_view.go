@@ -308,7 +308,9 @@ func (a *App) removeHost(name string) {
 		}
 	}
 	s.Hosts = keep
-	a.applySettings(s)
+	if a.applySettings(s) == nil {
+		a.forgetHostPrefs(name)
+	}
 }
 
 // installOnHost asks, then installs Kero on a host the app reaches over

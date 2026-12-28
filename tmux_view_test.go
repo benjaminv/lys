@@ -338,3 +338,78 @@ func TestShowTmuxQueued(t *testing.T) {
 		t.Errorf("showing %v, next %v, selected %q, shown %q", h.tmuxShowing, h.tmuxNext, a.selected, *got)
 	}
 }
+
+// A session killed in Lys is forgotten, its place, fold and hiding, and
+// its views end with it.
+func TestTmuxKillSession(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	tmuxView(a, h, "%3")
+	a.prefs.TmuxOrder = map[string][]string{h.name: {"board", "work"}}
+	a.prefs.TmuxHidden = map[string]bool{h.name + ":board": true}
+	a.prefs.Collapsed = map[string]bool{tmuxFoldKey(h.name, "board"): true}
+	a.tmuxSessionKilled(h, "board", a.tmuxViewers(h, h.tmux[2:]))
+	if a.session("v-%3") != nil {
+		t.Error("board's view is still open")
+	}
+	if !slices.Equal(a.prefs.TmuxOrder[h.name], []string{"work"}) || len(a.prefs.TmuxHidden) != 0 || len(a.prefs.Collapsed) != 0 {
+		t.Errorf("kept order %q, hidden %v, folds %v", a.prefs.TmuxOrder, a.prefs.TmuxHidden, a.prefs.Collapsed)
+	}
+}
+
+// What the sidebar kept of a session goes once its host has not listed
+// it for a while, and of a renamed one goes to the new name; a list with
+// no windows, as one that failed, forgets nothing.
+func TestTmuxPrefsPruned(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.prefs.TmuxOrder = map[string][]string{h.name: {"gone", "work"}}
+	a.prefs.TmuxHidden = map[string]bool{h.name + ":gone": true}
+	a.prefs.Collapsed = map[string]bool{tmuxFoldKey(h.name, "gone"): true, tmuxFoldKey(h.name, "board"): true}
+	t0 := time.Now()
+	ws := h.tmux
+	h.tmux = nil
+	a.pruneTmuxPrefs(h, t0)
+	a.pruneTmuxPrefs(h, t0.Add(time.Hour))
+	h.tmux = ws
+	a.pruneTmuxPrefs(h, t0)
+	if !a.prefs.TmuxHidden[h.name+":gone"] {
+		t.Fatal("gone forgotten at once")
+	}
+	a.pruneTmuxPrefs(h, t0.Add(tmuxGrace))
+	if a.prefs.TmuxHidden[h.name+":gone"] || a.prefs.Collapsed[tmuxFoldKey(h.name, "gone")] || !slices.Equal(a.prefs.TmuxOrder[h.name], []string{"work"}) {
+		t.Errorf("gone kept: order %q, hidden %v, folds %v", a.prefs.TmuxOrder, a.prefs.TmuxHidden, a.prefs.Collapsed)
+	}
+	if !a.prefs.Collapsed[tmuxFoldKey(h.name, "board")] {
+		t.Error("board, listed, lost its fold")
+	}
+	a.renameTmuxSession(h, "board", "ops")
+	if a.prefs.Collapsed[tmuxFoldKey(h.name, "board")] || !a.prefs.Collapsed[tmuxFoldKey(h.name, "ops")] {
+		t.Errorf("the fold did not follow the rename: %v", a.prefs.Collapsed)
+	}
+}
+
+// A session dragged keeps the place of one its host does not list at the
+// moment.
+func TestMoveTmuxSessionKeepsAbsent(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.prefs.TmuxOrder = map[string][]string{h.name: {"gone", "work", "board"}}
+	a.moveTmuxSession(h, "board", "work", true)
+	if got := a.prefs.TmuxOrder[h.name]; !slices.Equal(got, []string{"gone", "board", "work"}) {
+		t.Errorf("order %q", got)
+	}
+}
+
+// A host removed takes what the sidebar kept of it; one renamed carries it.
+func TestHostPrefs(t *testing.T) {
+	a := testApp(t)
+	a.prefs.Collapsed = map[string]bool{"host:pi": true, "tmux:pi:work": true, "empty:box": true, "p1": true}
+	a.prefs.TmuxHidden = map[string]bool{"pi:work": true}
+	a.prefs.TmuxOrder = map[string][]string{"pi": {"work"}}
+	a.renameHostPrefs("pi", "rpi")
+	if !a.prefs.Collapsed["host:rpi"] || !a.prefs.Collapsed["tmux:rpi:work"] || !a.prefs.TmuxHidden["rpi:work"] || len(a.prefs.TmuxOrder["rpi"]) != 1 {
+		t.Fatalf("after rename: %v %v %v", a.prefs.Collapsed, a.prefs.TmuxHidden, a.prefs.TmuxOrder)
+	}
+	a.forgetHostPrefs("rpi")
+	if len(a.prefs.Collapsed) != 2 || len(a.prefs.TmuxHidden) != 0 || len(a.prefs.TmuxOrder) != 0 {
+		t.Errorf("after removal: %v %v %v", a.prefs.Collapsed, a.prefs.TmuxHidden, a.prefs.TmuxOrder)
+	}
+}

@@ -283,6 +283,7 @@ func (a *App) saveHost(h *host) {
 	cfg.Name, cfg.Addr = parsed.Name, parsed.Addr
 	// syncHosts finds the host by its new name, and keeps it while its
 	// address stays.
+	a.renameHostPrefs(h.name, parsed.Name)
 	h.name = parsed.Name
 	a.set = s
 	*d = hostDraft{}
