@@ -96,8 +96,15 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 			live[k] = true
 			if w.Status == "" && !inSessions[w.Pane] && !a.tmuxBlank[k] {
 				// One list with no agent may be a poll that missed it: the
-				// state stays for the next, so a finish is still told.
+				// state stays for the next, so a finish is still told, and
+				// counts as it was, so the Dock and the footer hold.
 				a.tmuxBlank[k] = true
+				switch {
+				case a.tmuxStatuses[k] == proto.Waiting:
+					waiting++
+				case a.tmuxUnread[k]:
+					unread++
+				}
 				continue
 			}
 			if w.Status == "" || inSessions[w.Pane] {

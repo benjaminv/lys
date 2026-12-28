@@ -324,7 +324,7 @@ func TestTmuxRenameTwoHosts(t *testing.T) {
 // answer comes; an answer of a connection since lost takes nothing.
 func TestShowTmuxQueued(t *testing.T) {
 	a, h := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	cmd := []string{"lys", "__tmux"}
 	view := proto.Session{ID: "v", Project: "p1", Pane: proto.Pane{ID: "vp", Tmux: "%1", Command: cmd}, Panes: []proto.Pane{{ID: "vp", Tmux: "%1", Command: cmd}}}
 	h.tmuxShowing, h.tmuxNext = true, &h.tmux[2]

@@ -228,3 +228,20 @@ func TestTmuxNotifyNoWindow(t *testing.T) {
 		t.Fatal("notifyTmux hangs with no window")
 	}
 }
+
+// One blank list keeps a window's counts, so the Dock and the footer hold.
+func TestTmuxBlankKeepsCounts(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.set.NotifyDone, a.set.NotifyWaiting = false, false
+	h.tmux[0].Status, h.tmux[0].Agent = proto.Waiting, "claude"
+	if w, _ := a.notifyTmux(true); w != 1 {
+		t.Fatalf("waiting %d", w)
+	}
+	h.tmux[0].Status, h.tmux[0].Agent = "", ""
+	if w, _ := a.notifyTmux(false); w != 1 {
+		t.Errorf("one blank list: waiting %d", w)
+	}
+	if w, _ := a.notifyTmux(false); w != 0 {
+		t.Errorf("two blank lists: waiting %d", w)
+	}
+}

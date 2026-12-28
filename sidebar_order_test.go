@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
+	"net"
 	"slices"
 	"testing"
 
+	"kero/internal/client"
 	"kero/internal/proto"
 )
 
@@ -17,8 +21,46 @@ func tmuxView(a *App, h *host, pane string) {
 	a.selected = "v-" + pane
 }
 
-// shows records the tmux windows showTmux is asked for, by pane.
-func shows(a *App) *[]string {
+// trueDialer reaches a lysd of the test's that answers every call true.
+type trueDialer struct{}
+
+func (trueDialer) Dial() (net.Conn, error) {
+	c, s := net.Pipe()
+	go func() {
+		r := bufio.NewReader(s)
+		if _, err := r.ReadBytes('\n'); err != nil {
+			return
+		}
+		enc := json.NewEncoder(s)
+		enc.Encode(proto.Welcome{Version: proto.Version})
+		for {
+			line, err := r.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var req proto.Request
+			if json.Unmarshal(line, &req) == nil {
+				enc.Encode(proto.Message{ID: req.ID, Result: true})
+			}
+		}
+	}()
+	return c, nil
+}
+
+// fakeLysd connects h to a lysd of the test's.
+func fakeLysd(t *testing.T, h *host) {
+	cl, err := client.ConnectVia(trueDialer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cl.Close() })
+	h.cl, h.conn = cl, connReady
+}
+
+// shows records the tmux windows showTmux is asked for, by pane, of this
+// machine, whose lysd answers.
+func shows(t *testing.T, a *App) *[]string {
+	fakeLysd(t, a.local())
 	var got []string
 	a.tmuxShowFn = func(_ *host, w proto.TmuxWindow) { got = append(got, w.Pane) }
 	return &got
@@ -28,7 +70,7 @@ func shows(a *App) *[]string {
 // lists them, after the sessions.
 func TestSelectOffsetTmux(t *testing.T) {
 	a, h := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	a.selectOffset(1)
 	if !slices.Equal(*got, []string{"%1"}) {
 		t.Fatalf("from demo, next showed %q", *got)
@@ -62,7 +104,7 @@ func TestSelectOffsetTmux(t *testing.T) {
 // Session closes the view and shows the next row.
 func TestRenameCloseShownTmux(t *testing.T) {
 	a, h := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	tmuxView(a, h, "%2")
 	a.run("session.rename", nil)
 	if a.tmuxRenaming != tmuxKey(h, h.tmux[1]) || a.renameBuf != "web" || a.renaming != "" {
@@ -94,7 +136,7 @@ func TestRenameCloseShownTmux(t *testing.T) {
 // sidebar's order, and unfold what hides the window gone to.
 func TestJumpToTmux(t *testing.T) {
 	a, h := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	a.st.Sessions[0].Status = proto.Waiting
 	two := a.st.Sessions[0]
 	two.ID, two.Panes = "s2", []proto.Pane{{ID: "c", Status: proto.Waiting, Progress: -1}}
@@ -133,7 +175,7 @@ func TestJumpToTmux(t *testing.T) {
 // Go to Session lists the tmux windows too.
 func TestPaletteTmux(t *testing.T) {
 	a, _ := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	for _, it := range a.paletteItems() {
 		if it.title == "cto" {
 			it.run()
@@ -156,7 +198,7 @@ func offlineBox(t *testing.T, a *App) *host {
 // can't show, and round the ends.
 func TestSelectOffsetOfflineHost(t *testing.T) {
 	a, h := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	offlineBox(t, a)
 	tmuxView(a, h, "%3") // cto, the last of this machine's
 	a.selectOffset(1)
@@ -184,7 +226,7 @@ func TestSelectOffsetOfflineHost(t *testing.T) {
 // session before; killing a session of two windows shows neither.
 func TestCloseBeforeOfflineAndKill(t *testing.T) {
 	a, h := tmuxTestApp(t)
-	got := shows(a)
+	got := shows(t, a)
 	h.tmux = nil
 	offlineBox(t, a)
 	a.selected = "rs-box"
@@ -193,7 +235,7 @@ func TestCloseBeforeOfflineAndKill(t *testing.T) {
 		t.Fatalf("selected %q, shown %q", a.selected, *got)
 	}
 	b, h2 := tmuxTestApp(t)
-	got = shows(b)
+	got = shows(t, b)
 	tmuxView(b, h2, "%1") // work's api; work has web too
 	b.tmuxSessionKilled(h2, "work", b.tmuxViewers(h2, h2.tmux[:2]))
 	if !slices.Equal(*got, []string{"%3"}) {
@@ -208,5 +250,41 @@ func TestRenameStartingView(t *testing.T) {
 	a.run("session.rename", nil)
 	if a.renaming != "" || a.tmuxRenaming != "" {
 		t.Errorf("renaming %q, tmux %q", a.renaming, a.tmuxRenaming)
+	}
+}
+
+// ⌘N on the row shown, a session or a tmux window, and Next with one
+// session, give its terminal the keyboard again.
+func TestKeysRefocus(t *testing.T) {
+	a := testApp(t)
+	a.keyPane = ""
+	a.selectNumber(0)
+	if a.keyPane != "a" {
+		t.Errorf("⌘1 on demo: keyboard in %q", a.keyPane)
+	}
+	a.keyPane = ""
+	a.selectOffset(1)
+	if a.keyPane != "a" {
+		t.Errorf("Next with demo alone: keyboard in %q", a.keyPane)
+	}
+	b, h := tmuxTestApp(t)
+	got := shows(t, b)
+	tmuxView(b, h, "%1")
+	b.keyPane = ""
+	b.selectNumber(1)
+	if b.keyPane != "vp-%1" || len(*got) != 0 {
+		t.Errorf("⌘2 on api, shown: keyboard in %q, shown %q", b.keyPane, *got)
+	}
+}
+
+// A view of a folded window, closed, leaves the first row selected.
+func TestCloseFoldedView(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	shows(t, a)
+	a.prefs.Collapsed = map[string]bool{tmuxFoldKey(h.name, "board"): true}
+	tmuxView(a, h, "%3")
+	a.endSession("v-%3", proto.CloseParams{ID: "v-%3"})
+	if a.selected != "s1" {
+		t.Errorf("selected %q", a.selected)
 	}
 }

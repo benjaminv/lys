@@ -109,10 +109,10 @@ func (a *App) openItem(it sideItem) {
 }
 
 // reachable reports whether a row can be shown now: a session, or a tmux
-// window of a host the app reaches. showTmux only says another is offline,
-// and the selection would stay where it is.
+// window of a host the app reaches, this machine's too, whose lysd may be
+// down. showTmux shows nothing of another, and the selection would stay.
 func (it sideItem) reachable() bool {
-	return it.id != "" || !it.h.remote() || it.h.conn == connReady
+	return it.id != "" || it.h.cl != nil && (!it.h.remote() || it.h.conn == connReady)
 }
 
 // selectOffset goes d rows down the sidebar, or up, round its ends, past
@@ -156,9 +156,13 @@ func (a *App) selectNumber(n int) {
 	if n >= len(items) {
 		return
 	}
-	if it := items[n]; it.id != "" {
+	switch it := items[n]; {
+	case it.id != "":
 		a.selectSession(it.id)
-	} else if it.reachable() && n != a.sideIndex(items) {
+	case n == a.sideIndex(items):
+		// Shown already: its terminal takes the keyboard, as a session's.
+		a.focusTerminal()
+	case it.reachable():
 		a.openItem(it)
 	}
 }
@@ -172,7 +176,14 @@ func (a *App) successor(items []sideItem, i int, closing string) *sideItem {
 		}
 		return it.reachable() && !(it.h == a.tmuxKilled.h && it.w.Session == a.tmuxKilled.session)
 	}
+	// What closes is not listed, as a view of a window folded away: the
+	// first row that can be shown.
 	if i < 0 {
+		for j := range items {
+			if ok(items[j]) {
+				return &items[j]
+			}
+		}
 		return nil
 	}
 	for j := i + 1; j < len(items); j++ {
