@@ -20,12 +20,27 @@ id=$(jq -r '.session_id // empty') || exit 0
 key=$(tmux display -p -t "$TMUX_PANE" '#S:#I.#P' 2>/dev/null) || exit 0
 # The pid alone can repeat after a reboot; with the start time it names this server.
 server=$(tmux display -p '#{pid}-#{start_time}' 2>/dev/null)
-# Under the user's session name, not a Kero session linked to it
-# (`cto-kero-ab12`), which a restore or a rename leaves behind.
-s=${key%%:*}
-while :; do
-  case "$s" in *-kero-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) s=${s%-kero-????} ;; *) break ;; esac
-done
+# The user's session of a view Kero or Lys linked to it: cto-kero-ab12,
+# cto-lys, cto-lys-2, or cto-lys-ab12 before Lys 2.0.1.
+user_session() {
+  u=$1
+  while :; do
+    case "$u" in
+      ?*-kero-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) u=${u%-kero-????} ;;
+      ?*-lys-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) u=${u%-lys-????} ;;
+      ?*-lys) u=${u%-lys} ;;
+      ?*-lys-[1-9]*)
+        us_n=${u##*-lys-}
+        case "$us_n" in *[!0-9]*) break ;; esac
+        u=${u%-lys-"$us_n"} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$u"
+}
+# Under the user's session name, not a view Kero or Lys linked to it,
+# which a restore or a rename leaves behind.
+s=$(user_session "${key%%:*}")
 key="$s:${key#*:}"
 dir="$HOME/.local/state/claude-panes"
 # Line 2, the pane and its server, lets claude-pane-rekey follow the pane when
