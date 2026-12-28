@@ -140,8 +140,9 @@ func Latest(ctx context.Context) (string, error) {
 	return latestTag(b)
 }
 
-// latestTag returns the version of the newest release in a GitHub list of
-// releases, newest first, whose tag is TagPrefix and a version.
+// latestTag returns the highest version among the releases of a GitHub
+// list whose tag is TagPrefix and a version. The list is by date, so a
+// fix of an older line published later would come first.
 func latestTag(list []byte) (string, error) {
 	var rs []struct {
 		Tag        string `json:"tag_name"`
@@ -151,14 +152,18 @@ func latestTag(list []byte) (string, error) {
 	if err := json.Unmarshal(list, &rs); err != nil {
 		return "", err
 	}
+	best := ""
 	for _, r := range rs {
 		v, ok := strings.CutPrefix(r.Tag, TagPrefix)
 		// Not a pre-release: the app's updater (mygo's) offers none.
-		if !r.Draft && !r.Prerelease && ok && v != "" && v[0] >= '0' && v[0] <= '9' {
-			return v, nil
+		if !r.Draft && !r.Prerelease && ok && ValidVersion(v) && (best == "" || Compare(v, best) > 0) {
+			best = v
 		}
 	}
-	return "", errors.New("no release of Lys is published")
+	if best == "" {
+		return "", errors.New("no release of Lys is published")
+	}
+	return best, nil
 }
 
 // Marker is the file of an install of the server build that updates
