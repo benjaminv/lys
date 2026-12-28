@@ -146,7 +146,7 @@ type App struct {
 	tmuxUnread   map[string]bool
 	// The window each footer chip last went to, to go to the next.
 	tmuxJump   map[string]string
-	tmuxReady  map[string]bool    // the hosts connected at the last notifyTmux
+	tmuxReady  map[string]bool    // the hosts whose first state since connecting came (setState)
 	tmuxNotice func(title string) // for tests: takes the notifications instead
 	// idleTime tells how long the user has not used the machine's keyboard
 	// or mouse (mygo.Power.IdleTime), 0 when the system does not tell; nil
@@ -404,7 +404,21 @@ func (a *App) setState(h *host, st proto.State) {
 		a.selectSession(a.selected)
 	}
 	a.notify(first)
+	a.tmuxStateCame(h)
 	a.updateTitle()
+}
+
+// tmuxStateCame records that a connected host's own state came: its tmux
+// windows' changes from now on notify, not those its first state shows,
+// which happened while the app was away.
+func (a *App) tmuxStateCame(h *host) {
+	if h.remote() && h.conn != connReady {
+		return
+	}
+	if a.tmuxReady == nil {
+		a.tmuxReady = map[string]bool{}
+	}
+	a.tmuxReady[h.name] = true
 }
 
 // showNotification shows a notification about a session, which a click

@@ -96,7 +96,9 @@ func TestTmuxUnreadKept(t *testing.T) {
 }
 
 // A host back from a lost connection marks what finished meanwhile
-// unread, quietly, and notifies again after.
+// unread, quietly, and notifies again after. It is connected a moment
+// before its own state comes: another host's state in that moment finds
+// its list from before, which makes it no readier.
 func TestTmuxReconnectQuiet(t *testing.T) {
 	a, _ := tmuxTestApp(t)
 	a.set.NotifyDone, a.set.BounceDock = true, false
@@ -105,16 +107,21 @@ func TestTmuxReconnectQuiet(t *testing.T) {
 	box := &host{name: "box", conn: connReady, tmux: []proto.TmuxWindow{{Session: "s", Index: 1, Pane: "%1", Status: proto.Working, Agent: "claude"}}}
 	a.hosts = append(a.hosts, box)
 	a.notifyTmux(true)
-	if !a.tmuxReady["box"] {
-		t.Fatal("box, connected, is not ready")
-	}
-	box.conn = connFailed
+	a.tmuxStateCame(box)
+	// Lost: the app forgets that box told it anything.
+	box.conn = connConnecting
+	delete(a.tmuxReady, "box")
+	a.notifyTmux(false)
+	// Connected again, before box's state: another host's state comes.
+	box.conn = connReady
 	a.notifyTmux(false)
 	if a.tmuxReady["box"] {
-		t.Fatal("box, lost, is ready")
+		t.Fatal("box is ready before its own state came")
 	}
-	box.conn, box.tmux[0].Status = connReady, proto.Idle
+	// Box's state: its agent finished meanwhile.
+	box.tmux[0].Status = proto.Idle
 	a.notifyTmux(false)
+	a.tmuxStateCame(box)
 	if !a.tmuxUnread["box|%1"] || !a.tmuxReady["box"] || len(told) != 0 {
 		t.Fatalf("unread %v, ready %v, told %q", a.tmuxUnread, a.tmuxReady, told)
 	}

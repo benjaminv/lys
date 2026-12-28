@@ -292,6 +292,7 @@ func (a *App) closeHost(h *host) {
 	}
 	a.mergeState(h, proto.State{})
 	h.loaded = false
+	delete(a.tmuxReady, h.name)
 	// Its browser panes' pages, which this machine shows, go with it.
 	for id := range a.webs {
 		if a.sessionOfPane(id) == nil {
@@ -477,6 +478,7 @@ func (a *App) disconnected(h *host, cl *client.Client) {
 	}
 	h.cl = nil
 	h.conn = connConnecting
+	delete(a.tmuxReady, h.name)
 	a.dropTerms(h)
 	// What changed while the app was away tells nothing new.
 	for _, s := range a.sessionsOf(h) {

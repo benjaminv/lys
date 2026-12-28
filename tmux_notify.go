@@ -68,7 +68,7 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 	if a.tmuxStatuses == nil {
 		a.tmuxStatuses, a.tmuxUnread = map[string]proto.Status{}, map[string]bool{}
 	}
-	live, listed, ready := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	live, listed := map[string]bool{}, map[string]bool{}
 	for _, h := range a.hosts {
 		listed[h.name] = false
 		// What a lost host's windows said is old news. Its marks stay for
@@ -76,10 +76,10 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 		if h.remote() && h.conn != connReady {
 			continue
 		}
-		ready[h.name] = true
 		// Back, it marks what finished meanwhile unread, without a
-		// notification each, as its sessions do.
-		quiet := first || h.remote() && !a.tmuxReady[h.name]
+		// notification each, as its sessions do: until its own first state
+		// since connecting came (tmuxReady), its list is the one from before.
+		quiet := first || !a.tmuxReady[h.name]
 		// A list that failed is empty: it tells no window went.
 		listed[h.name] = len(h.tmux) > 0
 		inSessions := a.tmuxInSessions(h)
@@ -131,7 +131,6 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 			a.showTmuxNotification(h, w, k, title, body)
 		}
 	}
-	a.tmuxReady = ready
 	// Forget the windows gone from a host's list, and every one of a
 	// host removed.
 	for k := range a.tmuxStatuses {
