@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"crypto/rand"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -355,10 +356,76 @@ func TestTmuxWindowMoveAndPlaceKeepWindows(t *testing.T) {
 	if ci, _ := strconv.Atoi(tmux("display-message", "-p", "-t", c, "#{window_index}")); bi < ci {
 		t.Errorf("placed at %d, before %d", bi, ci)
 	}
-	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: c, Action: "move", Name: "other"}); err != nil {
+	// The window main shows goes to other, which stays on its own.
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: a, Action: "move", Name: "other"}); err != nil {
 		t.Fatal(err)
 	}
-	if shows("main") != a || shows("main-lys") != b || shows("other") != other {
-		t.Errorf("after move: main shows %s, its view %s, other %s", shows("main"), shows("main-lys"), shows("other"))
+	if shows("main-lys") != b || shows("other") != other {
+		t.Errorf("after move: main's view shows %s, other %s", shows("main-lys"), shows("other"))
+	}
+	if got := tmux("display-message", "-p", "-t", a, "#{session_name}"); got != "other" {
+		t.Errorf("the window went to %s", got)
+	}
+	if got := tmux("list-windows", "-t", "=main", "-F", "#{pane_id}"); strings.Contains(got, a) {
+		t.Errorf("main still has it: %q", got)
+	}
+}
+
+// A list begun before one already published never replaces it, and an
+// unchanged list still counts as the newest.
+func TestRefreshTmuxOrder(t *testing.T) {
+	tmux := tmuxServer(t)
+	tmux("new-session", "-d", "-s", "main")
+	newer := []proto.TmuxWindow{{Session: "newer"}}
+	d := &Daemon{tmuxWindows: newer, tmuxSeq: 1, tmuxShown: 5}
+	d.refreshTmux()
+	if len(d.tmuxWindows) != 1 || d.tmuxWindows[0].Session != "newer" {
+		t.Errorf("an older list replaced a newer one: %+v", d.tmuxWindows)
+	}
+	d.tmuxShown = 0
+	d.refreshTmux()
+	if d.tmuxShown == 0 || len(d.tmuxWindows) < 2 {
+		t.Fatalf("not published: %d %+v", d.tmuxShown, d.tmuxWindows)
+	}
+	d.tmuxShown = 0
+	d.refreshTmux()
+	if d.tmuxShown != d.tmuxSeq {
+		t.Errorf("an unchanged list is not the newest: shown %d, begun %d", d.tmuxShown, d.tmuxSeq)
+	}
+}
+
+// A server that does not answer keeps the last list.
+func TestListTmuxKeepsTheLastWhenTmuxHangs(t *testing.T) {
+	if shell.Tmux() == "" {
+		t.Skip("no tmux here")
+	}
+	// A folder of its own for the sockets: tmux may leave one there.
+	tmp, err := os.MkdirTemp("", "lt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	t.Setenv("TMUX_TMPDIR", tmp)
+	dir := filepath.Join(tmp, "tmux-"+strconv.Itoa(os.Getuid()))
+	os.Mkdir(dir, 0o700)
+	name := "hang"
+	l, err := net.Listen("unix", filepath.Join(dir, name))
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	t.Setenv("LYS_TMUX_SERVER", name)
+	prev := []proto.TmuxWindow{{Session: "x"}}
+	if got, ok := listTmux(prev); ok || len(got) != 1 || got[0].Session != "x" {
+		t.Errorf("a server that does not answer: %+v %v", got, ok)
 	}
 }
