@@ -183,22 +183,25 @@ func TestTmuxSessionRenameAndKill(t *testing.T) {
 	// As 2.0.4 made one: no mark.
 	tmux("new-session", "-d", "-t", "=A", "-s", "A-lys-2")
 	d := &Daemon{sessions: []*session{{id: "s", panes: []*pane{{info: proto.Pane{ID: "p", Command: []string{"lys", "__tmux", "--bar", "#000000", "A", "0"}}}}}}}
-	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "A", Action: "rename", Name: "B"}); err != nil {
+	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "A", Action: "rename", Name: "B#S"}); err != nil {
 		t.Fatal(err)
 	}
 	names := strings.Fields(tmux("list-sessions", "-F", "#{session_name}"))
-	if !slices.Contains(names, "B") || !slices.Contains(names, "B-lys") || !slices.Contains(names, "B-lys-2") || slices.Contains(names, "A-lys") {
+	// tmux expands formats in a new name: B#S stays B#S.
+	if !slices.Contains(names, "B#S") || !slices.Contains(names, "B#S-lys") || !slices.Contains(names, "B#S-lys-2") || slices.Contains(names, "A-lys") {
 		t.Errorf("sessions after rename: %q", names)
 	}
-	if got := d.sessions[0].panes[0].info.Command[4]; got != "B" {
+	if got := d.sessions[0].panes[0].info.Command[4]; got != "B#S" {
 		t.Errorf("the pane's command shows %q", got)
 	}
 	// One more of 2.0.4's, left by a rename before this version.
-	tmux("new-session", "-d", "-t", "=B", "-s", "A-lys")
-	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "B", Action: "kill"}); err != nil {
+	tmux("new-session", "-d", "-t", "=B#S", "-s", "A-lys")
+	// A session of the user's, grouped with it by hand, stays.
+	tmux("new-session", "-d", "-t", "=B#S", "-s", "mine")
+	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "B#S", Action: "kill"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Fields(tmux("list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"lys-test-keep"}) {
+	if got := strings.Fields(tmux("list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"lys-test-keep", "mine"}) {
 		t.Errorf("sessions after kill: %q", got)
 	}
 }
@@ -208,10 +211,10 @@ func TestTmuxWindowRenameTrailingSemicolon(t *testing.T) {
 	tmux := tmuxServer(t)
 	pane := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
 	d := &Daemon{}
-	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "rename", Name: "foo;"}); err != nil {
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "rename", Name: "w#S;"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tmux("display-message", "-p", "-t", pane, "#{window_name} #{@lys_named}"); got != "foo; 1" {
+	if got := tmux("display-message", "-p", "-t", pane, "#{window_name} #{@lys_named}"); got != "w#S; 1" {
 		t.Errorf("window = %q", got)
 	}
 }

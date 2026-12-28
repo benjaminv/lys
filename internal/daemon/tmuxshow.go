@@ -158,7 +158,7 @@ func (d *Daemon) tmuxNew(p proto.TmuxNewParams) (proto.Session, error) {
 	if _, has := tmux("has-session", "-t", shell.TmuxArg("="+session)); has == nil {
 		out, err = tmux("new-window", "-d", "-P", "-F", format, "-t", "="+session+":", "-c", shell.TmuxArg(dir))
 	} else {
-		out, err = tmux("new-session", "-d", "-P", "-F", format, "-s", shell.TmuxArg(session), "-c", shell.TmuxArg(dir))
+		out, err = tmux("new-session", "-d", "-P", "-F", format, "-s", shell.TmuxName(session), "-c", shell.TmuxArg(dir))
 	}
 	if err != nil {
 		return proto.Session{}, fmt.Errorf("tmux: %s", out)
@@ -195,7 +195,7 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		}
 		// A name such as -x is no option. The mark tells the list the
 		// name was given here, to show over the agent's title.
-		args = []string{"rename-window", "-t", p.Pane, "--", shell.TmuxArg(name), ";", "set-option", "-w", "-t", p.Pane, "@lys_named", "1"}
+		args = []string{"rename-window", "-t", p.Pane, "--", shell.TmuxName(name), ";", "set-option", "-w", "-t", p.Pane, "@lys_named", "1"}
 	case "close":
 		args = []string{"kill-window", "-t", p.Pane}
 	case "move":
@@ -296,6 +296,15 @@ func keepWindows(bin string, before map[string]string) {
 	}
 }
 
+// tmuxRun runs a tmux command on State.Tmux's server, and returns what it
+// printed.
+func (d *Daemon) tmuxRun(bin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := tmuxCommand(ctx, bin, append(hostTmux(), args...)...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
 // runTmux runs a tmux command on State.Tmux's server, then lists its
 // windows anew, for the sidebar to show the change at once.
 func (d *Daemon) runTmux(bin string, args []string) error {
@@ -332,26 +341,32 @@ func (d *Daemon) tmuxSession(p proto.TmuxSessionParams) error {
 		if strings.TrimSpace(p.Name) == "" {
 			return errors.New("tmux.session: no name")
 		}
-		// Its views take the new name too, as the app knows them by it.
-		args := []string{"rename-session", "-t", shell.TmuxArg("=" + p.Session), "--", shell.TmuxArg(name)}
+		if out, err := d.tmuxRun(bin, "rename-session", "-t", shell.TmuxArg("="+p.Session), "--", shell.TmuxName(name)); err != nil {
+			return fmt.Errorf("tmux: %s", out)
+		}
+		d.tmuxRenamed(p.Session, name)
+		// Its views take the new name too, as the app knows them by it: each
+		// in a call of its own, as tmux stops at the first that fails.
 		taken := shell.TmuxNames(sessions)
 		for _, v := range viewsOf(base, sessions) {
 			to := shell.TmuxLinked(name, taken)
 			taken = append(taken, to)
-			args = append(args, ";", "rename-session", "-t", shell.TmuxArg("="+v), "--", shell.TmuxArg(to))
+			d.tmuxRun(bin, "rename-session", "-t", shell.TmuxArg("="+v), "--", shell.TmuxName(to))
 		}
-		if err := d.runTmux(bin, args); err != nil {
-			return err
-		}
-		d.tmuxRenamed(p.Session, name)
+		d.refreshTmux()
 		return nil
 	case "kill":
-		// The views Lys shows its windows in hold them too: they go with it.
-		args := []string{"kill-session", "-t", shell.TmuxArg("=" + p.Session)}
-		for _, v := range groupViews(base, sessions) {
-			args = append(args, ";", "kill-session", "-t", shell.TmuxArg("="+v))
+		if out, err := d.tmuxRun(bin, "kill-session", "-t", shell.TmuxArg("="+p.Session)); err != nil {
+			return fmt.Errorf("tmux: %s", out)
 		}
-		return d.runTmux(bin, args)
+		// The views Lys shows its windows in hold them too: they go with
+		// it, each in a call of its own, so that one gone since the list
+		// keeps none of the others.
+		for _, v := range groupViews(base, sessions) {
+			d.tmuxRun(bin, "kill-session", "-t", shell.TmuxArg("="+v))
+		}
+		d.refreshTmux()
+		return nil
 	}
 	return fmt.Errorf("tmux.session: no action %q (rename, kill)", p.Action)
 }
