@@ -244,8 +244,8 @@ func TestRunForwardFails(t *testing.T) {
 	}
 }
 
-// What ssh -v adds is not taken for why ssh ended, and a forward's own
-// port failing is no clash with the ssh config.
+// What ssh -v adds is not taken for why ssh ended, a remote forward's
+// own port refused is no clash with the ssh config, and a local one's is.
 func TestSSHOutput(t *testing.T) {
 	o := newSSHOutput(mustForward(t, "r=pi remote 2222 127.0.0.1:22"))
 	o.Write([]byte("OpenSSH_9.8p1, LibreSSL 3.3.6\ndebug1: Reading configuration data\nError: remote port forwarding failed for listen port 2222\nTransferred: sent 1, received 2 bytes, in 0.1 seconds\nBytes per"))
@@ -255,8 +255,14 @@ func TestSSHOutput(t *testing.T) {
 	}
 	l := newSSHOutput(mustForward(t, "l=pi local 8080 localhost:80"))
 	l.Write([]byte("bind [127.0.0.1]:8080: Address already in use\n"))
-	if r := l.result(nil); r.clash != "" {
-		t.Errorf("own port taken for a clash: %+v", r)
+	l.Write([]byte("channel 2: open failed: connect failed: Connection refused\n"))
+	if r := l.result(nil); r.clash != "8080" || r.reason != "bind [127.0.0.1]:8080: Address already in use" {
+		t.Errorf("own port bound by the ssh config: %+v", r)
+	}
+	other := newSSHOutput(mustForward(t, "r=pi remote 2222 127.0.0.1:22"))
+	other.Write([]byte("Error: remote port forwarding failed for listen port 222\n"))
+	if r := other.result(nil); r.clash != "222" {
+		t.Errorf("another remote port refused: %+v", r)
 	}
 }
 

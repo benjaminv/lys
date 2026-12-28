@@ -393,7 +393,11 @@ func (o *sshOutput) line(l string) {
 			close(o.listening)
 		}
 	}
-	// What -v adds says nothing of why ssh ended.
+	// What -v adds says nothing of why ssh ended, nor does a connection
+	// the target refused, as the check that a local forward is open.
+	if strings.HasPrefix(l, "channel ") && strings.Contains(l, "open failed") {
+		return
+	}
 	for _, p := range []string{"debug", "OpenSSH_", "Authenticated to ", "Transferred: ", "Bytes per second: "} {
 		if strings.HasPrefix(l, p) {
 			return
@@ -402,7 +406,11 @@ func (o *sshOutput) line(l string) {
 	if port := failedForwardPort(l); port != "" {
 		own := strconv.Itoa(o.f.Port)
 		bind := strings.HasPrefix(l, "bind ") || strings.Contains(l, "cannot listen to port")
-		if port != own || bind != o.f.Local {
+		// The port was free just before ssh started, so a local bind of
+		// the forward's own port that fails is the ssh config's forward
+		// of the same port. Only the host refusing a remote forward's own
+		// port is no clash.
+		if port != own || bind != o.f.Local || bind {
 			o.clash = port
 		}
 	}
