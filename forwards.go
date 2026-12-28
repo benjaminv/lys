@@ -144,9 +144,17 @@ func (a *App) addV1Forwards() {
 	if a.prefs.Forwards {
 		return
 	}
-	a.prefs.Forwards = true
-	defer a.savePrefs()
+	// Marked done only once the forwards are in the configuration, or
+	// there are none: a save that failed is tried again next launch.
+	done := func() {
+		a.prefs.Forwards = true
+		a.savePrefs()
+	}
 	b, err := os.ReadFile(filepath.Join(proto.Home(), ".config", "kero", "tunnels.toml"))
+	if os.IsNotExist(err) {
+		done()
+		return
+	}
 	if err != nil {
 		return
 	}
@@ -162,10 +170,12 @@ func (a *App) addV1Forwards() {
 		}
 	}
 	if len(s.Forwards) == len(a.set.Forwards) {
+		done()
 		return
 	}
 	if settings.Save(s) == nil {
 		a.set, a.applied = s, s.Clone()
+		done()
 	}
 }
 
@@ -222,13 +232,27 @@ func v1Forwards(text string) []settings.Forward {
 			if !ok {
 				continue
 			}
-			v = strings.TrimSpace(v)
-			if uq, err := strconv.Unquote(v); err == nil {
-				v = uq
-			}
+			v = tomlValue(strings.TrimSpace(v))
 			t[strings.TrimSpace(k)] = v
 		}
 	}
 	flush()
 	return out
+}
+
+// tomlValue is a value of tunnels.toml without its inline comment, a
+// string unquoted.
+func tomlValue(v string) string {
+	if q, err := strconv.QuotedPrefix(v); err == nil {
+		if uq, err := strconv.Unquote(q); err == nil {
+			return uq
+		}
+	}
+	if strings.HasPrefix(v, "'") {
+		if i := strings.Index(v[1:], "'"); i >= 0 {
+			return v[1 : i+1]
+		}
+	}
+	v, _, _ = strings.Cut(v, "#")
+	return strings.TrimSpace(v)
 }

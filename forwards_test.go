@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"kero/internal/proto"
@@ -28,8 +30,15 @@ local-host = "127.0.0.1"
 local-port = 22
 remote-port = 2222
 enabled = false
+
+[[tunnel]]
+name = "Off # not a comment" # a comment
+host = 'pi'
+local-port = 8080 # the dev server
+remote-port = 8080
+enabled = false # for now
 `)
-	if len(fs) != 2 {
+	if len(fs) != 3 {
 		t.Fatalf("%+v", fs)
 	}
 	if got := fs[0].Line(); got != "Engine dash=oracle local 7420 10.0.0.5:7420" {
@@ -37,6 +46,37 @@ enabled = false
 	}
 	if got := fs[1].Line(); got != "A1 back=oracle remote 2222 127.0.0.1:22 off" {
 		t.Errorf("remote: %q", got)
+	}
+	if got := fs[2].Line(); got != "Off # not a comment=pi local 8080 localhost:8080 off" {
+		t.Errorf("inline comments: %q", got)
+	}
+}
+
+// Lys 1.x's forwards are brought in once: a configuration that could not
+// be saved has them tried again, and only a save, or no file, ends that.
+func TestAddV1Forwards(t *testing.T) {
+	a := testApp(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	a.addV1Forwards()
+	if !a.prefs.Forwards {
+		t.Fatal("no tunnels.toml left the import to do")
+	}
+	a.prefs.Forwards = false
+	dir := filepath.Join(home, ".config", "kero")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "tunnels.toml"), []byte("[[tunnel]]\nname = \"x\"\nhost = \"pi\"\nlocal-port = 1\nremote-port = 1\n"), 0o600)
+	blocker := filepath.Join(home, "file")
+	os.WriteFile(blocker, nil, 0o600)
+	t.Setenv("LYS_CONFIG", filepath.Join(blocker, "config"))
+	a.addV1Forwards()
+	if a.prefs.Forwards || len(a.set.Forwards) != 0 {
+		t.Fatalf("a failed save marked done: %v %+v", a.prefs.Forwards, a.set.Forwards)
+	}
+	t.Setenv("LYS_CONFIG", filepath.Join(home, "config"))
+	a.addV1Forwards()
+	if !a.prefs.Forwards || len(a.set.Forwards) != 1 {
+		t.Fatalf("not imported: %v %+v", a.prefs.Forwards, a.set.Forwards)
 	}
 }
 
