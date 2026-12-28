@@ -43,8 +43,12 @@ type tmuxView struct {
 // client is taken as the program again.
 const tmuxFresh = 5 * time.Second
 
-// tmuxEvery is how often a client's server is asked.
-const tmuxEvery = 1500 * time.Millisecond
+// tmuxEvery is how often a client's server is asked while an app follows,
+// tmuxIdleEvery while none does.
+const (
+	tmuxEvery     = 1500 * time.Millisecond
+	tmuxIdleEvery = 15 * time.Second
+)
 
 // tmuxSocket returns the arguments that name the server a tmux client
 // talks to (-L name or -S path), from the client's command line. A client
@@ -75,6 +79,9 @@ func tmuxSocket(args []string) []string {
 // probeTmux asks the server of the tmux client clientPID, whose command
 // line is args, what it shows.
 func probeTmux(clientPID int, args []string) (tmuxView, bool) {
+	if clientPID <= 0 {
+		return tmuxView{}, false
+	}
 	bin := tmuxBinary(clientPID, args)
 	if bin == "" {
 		return tmuxView{}, false
@@ -172,12 +179,13 @@ func isShellName(name string) bool {
 // followTmux starts asking the server of the tmux client member, when it
 // is due and no ask is under way; s.mu is held.
 func (s *pane) followTmux(member int, now time.Time) {
-	if s.tmuxAsking || now.Sub(s.tmuxAsked) < tmuxEvery {
-		return
-	}
+	every := tmuxEvery
 	if s.d != nil && s.d.tmuxFollowed.Load() == 0 {
-		// No app shows what tmux shows: the last view stands till one
-		// comes (tmuxShown).
+		// No app shows what tmux shows: asked slowly, for lys wait, events
+		// and ls.
+		every = tmuxIdleEvery
+	}
+	if s.tmuxAsking || now.Sub(s.tmuxAsked) < every {
 		return
 	}
 	s.tmuxAsking, s.tmuxAsked = true, now
@@ -215,19 +223,19 @@ func (s *pane) tmuxShown(now time.Time) (tmuxView, bool) {
 	if s.tmux.at.IsZero() {
 		return tmuxView{}, false
 	}
-	// Unasked while no app follows, the view ages only from when one came:
-	// else the agent in tmux would seem to end, and start again after.
-	since := s.tmux.at
+	// Asked slowly while no app follows, the view stands longer then; once
+	// one comes, it ages from then, till the next ask: else the agent in
+	// tmux would seem to end, and start again after.
+	since, fresh := s.tmux.at, tmuxFresh
 	if s.d != nil {
 		followed := s.d.tmuxFollowed.Load()
 		if followed == 0 {
-			return s.tmux, true
-		}
-		if t := time.UnixMilli(followed); t.After(since) {
+			fresh = tmuxIdleEvery + tmuxFresh
+		} else if t := time.UnixMilli(followed); t.After(since) {
 			since = t
 		}
 	}
-	if now.Sub(since) > tmuxFresh {
+	if now.Sub(since) > fresh {
 		return tmuxView{}, false
 	}
 	return s.tmux, true

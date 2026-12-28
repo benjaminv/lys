@@ -122,3 +122,54 @@ func TestUserSession(t *testing.T) {
 		}
 	}
 }
+
+// A script an older Lys installed, which carries its install time, is
+// replaced; one of the user's own, newer, stays; the new copy carries
+// Snapshot's time.
+func TestSetupReplacesOlderLysScripts(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	if err := extract(dir); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(dir, "tmux", "kero-tmux-setup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(script)
+	body = body[:strings.LastIndex(body, "case \"$mode\" in")]
+	home := filepath.Join(dir, "home")
+	bin := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(bin, 0o700)
+	// claude-pane-record as Lys 2.0.4 shipped it, installed after Snapshot.
+	old, err := exec.Command("git", "show", "fe7ef2f:internal/tmuxsetup/files/bin/claude-pane-record").Output()
+	if err != nil {
+		t.Skip("no git history here")
+	}
+	later := Snapshot.Add(24 * time.Hour)
+	os.WriteFile(filepath.Join(bin, "claude-pane-record"), old, 0o755)
+	os.WriteFile(filepath.Join(bin, "claude-pane-rekey"), []byte("#!/bin/sh\n# mine\n"), 0o755)
+	for _, f := range []string{"claude-pane-record", "claude-pane-rekey"} {
+		os.Chtimes(filepath.Join(bin, f), later, later)
+	}
+	sh := filepath.Join(dir, "tmux", "test-setup")
+	os.WriteFile(sh, []byte(body+"install_scripts\n"), 0o700)
+	cmd := exec.Command("/bin/bash", sh, "status")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want, _ := files.ReadFile("files/bin/claude-pane-record")
+	if got, _ := os.ReadFile(filepath.Join(bin, "claude-pane-record")); string(got) != string(want) {
+		t.Errorf("the old copy stays: %s", out)
+	}
+	if st, err := os.Stat(filepath.Join(bin, "claude-pane-record")); err != nil || !st.ModTime().Equal(Snapshot) {
+		t.Errorf("installed at %v, want %v", st.ModTime(), Snapshot)
+	}
+	if got, _ := os.ReadFile(filepath.Join(bin, "claude-pane-rekey")); !strings.Contains(string(got), "# mine") {
+		t.Errorf("the user's own newer copy was replaced: %s", out)
+	}
+}

@@ -20,6 +20,7 @@ key=$(tmux display -p -t "$TMUX_PANE" '#S:#I.#P' 2>/dev/null)
 dir="$HOME/.local/state/claude-panes"
 # The user's session of a view Kero or Lys linked to it: cto-kero-ab12,
 # cto-lys, cto-lys-2, or cto-lys-ab12 before Lys 2.0.1.
+# Accepted limit: the user's own x and x-lys sessions record under one name.
 user_session() {
   u=$1
   while :; do

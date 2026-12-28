@@ -75,3 +75,38 @@ func TestMakeTmuxView(t *testing.T) {
 		}
 	}
 }
+
+// tmux expands formats in a new session's name: a view of x#S is x#S-lys.
+func TestMakeTmuxViewOfANameWithHash(t *testing.T) {
+	bin := shell.Tmux()
+	if bin == "" {
+		t.Skip("no tmux here")
+	}
+	socket := []string{"-L", "lys-test-" + strings.ToLower(rand.Text()[:8])}
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command(bin, append(append([]string{"-u", "-f", "/dev/null"}, socket...), args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %q: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tmux("new-session", "-d", "-s", "x##S")
+	path := tmux("display-message", "-p", "#{socket_path}")
+	t.Cleanup(func() {
+		exec.Command(bin, append(socket, "kill-server")...).Run()
+		os.Remove(path)
+	})
+	// An old group of its name: the view is made through a rename and back.
+	tmux("new-session", "-d", "-t", "=x#S", "-s", "tmpv")
+	tmux("rename-session", "-t", "=x#S", "y")
+	tmux("kill-session", "-t", "=tmpv")
+	tmux("new-session", "-d", "-s", "x##S")
+	if view, err := makeTmuxView(bin, socket, "x#S"); err != nil || view != "x#S-lys" {
+		t.Fatalf("view %q, %v", view, err)
+	}
+	names := strings.Fields(tmux("list-sessions", "-F", "#{session_name}"))
+	if !slices.Contains(names, "x#S") || !slices.Contains(names, "x#S-lys") {
+		t.Errorf("sessions %q", names)
+	}
+}

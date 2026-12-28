@@ -56,7 +56,9 @@ func TmuxSessions(bin string, socket []string) ([]TmuxSession, error) {
 	format := strings.Join([]string{"#{session_id}", "#{session_group}", "#{@lys_view}", "#{session_attached}", "#{session_created}", "#{session_name}"}, sep)
 	// -u: a name of other than ASCII would read as _ without a UTF-8 locale.
 	args := append(append([]string{"-u"}, socket...), "list-sessions", "-F", format)
-	out, err := exec.CommandContext(ctx, bin, args...).Output()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +115,12 @@ func TmuxArg(s string) string {
 	return s
 }
 
+// TmuxName makes name an argument tmux takes as a session's or window's
+// new name, as it is: tmux expands formats in those, #S and the like.
+func TmuxName(name string) string {
+	return TmuxArg(strings.ReplaceAll(name, "#", "##"))
+}
+
 // TmuxMakeView makes a new session of tmux's linked to base's, its view,
 // marked as Lys's view of it, by the first name of TmuxLinked's free, and
 // returns the name. run runs tmux commands, ; separated; then gives those
@@ -145,16 +153,16 @@ func TmuxMakeView(run func(args []string) ([]byte, error), sessions []TmuxSessio
 			}
 			link := base.Name + "-lys-link-" + strings.ToLower(rand.Text()[:6])
 			args := append(slices.Clone(has),
-				";", "rename-session", "-t", TmuxArg("="+base.Name), "--", TmuxArg(link),
-				";", "new-session", "-d", "-t", TmuxArg("="+link), "-s", TmuxArg(tmp),
-				";", "rename-session", "-t", TmuxArg("="+link), "--", TmuxArg(base.Name))
+				";", "rename-session", "-t", TmuxArg("="+base.Name), "--", TmuxName(link),
+				";", "new-session", "-d", "-t", TmuxArg("="+link), "-s", TmuxName(tmp),
+				";", "rename-session", "-t", TmuxArg("="+link), "--", TmuxName(base.Name))
 			out, err := run(append(args, mark(tmp)...))
 			if err == nil {
 				from = tmp
 				taken = append(taken, tmp)
 				break
 			}
-			run([]string{"rename-session", "-t", TmuxArg("=" + link), "--", TmuxArg(base.Name)})
+			run([]string{"rename-session", "-t", TmuxArg("=" + link), "--", TmuxName(base.Name)})
 			if !strings.Contains(string(out), "duplicate session") {
 				return "", errors.New(strings.TrimSpace(string(out)))
 			}
@@ -168,9 +176,9 @@ func TmuxMakeView(run func(args []string) ([]byte, error), sessions []TmuxSessio
 		view := TmuxLinked(base.Name, taken)
 		var args []string
 		if from != "" {
-			args = []string{"rename-session", "-t", "=" + from, "--", TmuxArg(view)}
+			args = []string{"rename-session", "-t", "=" + from, "--", TmuxName(view)}
 		} else {
-			args = append(slices.Clone(has), ";", "new-session", "-d", "-t", TmuxArg("="+base.Name), "-s", TmuxArg(view))
+			args = append(slices.Clone(has), ";", "new-session", "-d", "-t", TmuxArg("="+base.Name), "-s", TmuxName(view))
 			args = append(args, mark(view)...)
 		}
 		if rest := then(view); len(rest) > 0 {

@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"crypto/rand"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,22 +184,25 @@ func TestTmuxSessionRenameAndKill(t *testing.T) {
 	// As 2.0.4 made one: no mark.
 	tmux("new-session", "-d", "-t", "=A", "-s", "A-lys-2")
 	d := &Daemon{sessions: []*session{{id: "s", panes: []*pane{{info: proto.Pane{ID: "p", Command: []string{"lys", "__tmux", "--bar", "#000000", "A", "0"}}}}}}}
-	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "A", Action: "rename", Name: "B"}); err != nil {
+	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "A", Action: "rename", Name: "B#S"}); err != nil {
 		t.Fatal(err)
 	}
 	names := strings.Fields(tmux("list-sessions", "-F", "#{session_name}"))
-	if !slices.Contains(names, "B") || !slices.Contains(names, "B-lys") || !slices.Contains(names, "B-lys-2") || slices.Contains(names, "A-lys") {
+	// tmux expands formats in a new name: B#S stays B#S.
+	if !slices.Contains(names, "B#S") || !slices.Contains(names, "B#S-lys") || !slices.Contains(names, "B#S-lys-2") || slices.Contains(names, "A-lys") {
 		t.Errorf("sessions after rename: %q", names)
 	}
-	if got := d.sessions[0].panes[0].info.Command[4]; got != "B" {
+	if got := d.sessions[0].panes[0].info.Command[4]; got != "B#S" {
 		t.Errorf("the pane's command shows %q", got)
 	}
 	// One more of 2.0.4's, left by a rename before this version.
-	tmux("new-session", "-d", "-t", "=B", "-s", "A-lys")
-	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "B", Action: "kill"}); err != nil {
+	tmux("new-session", "-d", "-t", "=B#S", "-s", "A-lys")
+	// A session of the user's, grouped with it by hand, stays.
+	tmux("new-session", "-d", "-t", "=B#S", "-s", "mine")
+	if err := d.tmuxSession(proto.TmuxSessionParams{Session: "B#S", Action: "kill"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Fields(tmux("list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"lys-test-keep"}) {
+	if got := strings.Fields(tmux("list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"lys-test-keep", "mine"}) {
 		t.Errorf("sessions after kill: %q", got)
 	}
 }
@@ -208,10 +212,10 @@ func TestTmuxWindowRenameTrailingSemicolon(t *testing.T) {
 	tmux := tmuxServer(t)
 	pane := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
 	d := &Daemon{}
-	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "rename", Name: "foo;"}); err != nil {
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "rename", Name: "w#S;"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tmux("display-message", "-p", "-t", pane, "#{window_name} #{@lys_named}"); got != "foo; 1" {
+	if got := tmux("display-message", "-p", "-t", pane, "#{window_name} #{@lys_named}"); got != "w#S; 1" {
 		t.Errorf("window = %q", got)
 	}
 }
@@ -269,6 +273,19 @@ func TestListTmux(t *testing.T) {
 	if w := byPane[shellPane]; w.Agent != "" || w.Status != "" {
 		t.Errorf("a shell's mark, its agent gone, stands: %+v", w)
 	}
+	// A wrapper that runs the agent without exec keeps the mark.
+	wrapper := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "wrapper", "/bin/sh")
+	tmux("send-keys", "-t", wrapper, "sh -c 'sleep 30; true'", "Enter")
+	tmux("set-option", "-p", "-t", wrapper, "@lys_agent_state", "waiting")
+	waitTmux(t, func() bool {
+		ws, _ := listTmux(nil)
+		for _, w := range ws {
+			if w.Pane == wrapper {
+				return w.Status == proto.Waiting
+			}
+		}
+		return false
+	})
 	tmux("send-keys", "-t", shellPane, "echo lys-screen-test", "Enter")
 	waitTmux(t, func() bool {
 		return strings.Contains(captureScreens(t.Context(), shell.Tmux(), []string{shellPane})[shellPane], "lys-screen-test")
@@ -339,10 +356,76 @@ func TestTmuxWindowMoveAndPlaceKeepWindows(t *testing.T) {
 	if ci, _ := strconv.Atoi(tmux("display-message", "-p", "-t", c, "#{window_index}")); bi < ci {
 		t.Errorf("placed at %d, before %d", bi, ci)
 	}
-	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: c, Action: "move", Name: "other"}); err != nil {
+	// The window main shows goes to other, which stays on its own.
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: a, Action: "move", Name: "other"}); err != nil {
 		t.Fatal(err)
 	}
-	if shows("main") != a || shows("main-lys") != b || shows("other") != other {
-		t.Errorf("after move: main shows %s, its view %s, other %s", shows("main"), shows("main-lys"), shows("other"))
+	if shows("main-lys") != b || shows("other") != other {
+		t.Errorf("after move: main's view shows %s, other %s", shows("main-lys"), shows("other"))
+	}
+	if got := tmux("display-message", "-p", "-t", a, "#{session_name}"); got != "other" {
+		t.Errorf("the window went to %s", got)
+	}
+	if got := tmux("list-windows", "-t", "=main", "-F", "#{pane_id}"); strings.Contains(got, a) {
+		t.Errorf("main still has it: %q", got)
+	}
+}
+
+// A list begun before one already published never replaces it, and an
+// unchanged list still counts as the newest.
+func TestRefreshTmuxOrder(t *testing.T) {
+	tmux := tmuxServer(t)
+	tmux("new-session", "-d", "-s", "main")
+	newer := []proto.TmuxWindow{{Session: "newer"}}
+	d := &Daemon{tmuxWindows: newer, tmuxSeq: 1, tmuxShown: 5}
+	d.refreshTmux()
+	if len(d.tmuxWindows) != 1 || d.tmuxWindows[0].Session != "newer" {
+		t.Errorf("an older list replaced a newer one: %+v", d.tmuxWindows)
+	}
+	d.tmuxShown = 0
+	d.refreshTmux()
+	if d.tmuxShown == 0 || len(d.tmuxWindows) < 2 {
+		t.Fatalf("not published: %d %+v", d.tmuxShown, d.tmuxWindows)
+	}
+	d.tmuxShown = 0
+	d.refreshTmux()
+	if d.tmuxShown != d.tmuxSeq {
+		t.Errorf("an unchanged list is not the newest: shown %d, begun %d", d.tmuxShown, d.tmuxSeq)
+	}
+}
+
+// A server that does not answer keeps the last list.
+func TestListTmuxKeepsTheLastWhenTmuxHangs(t *testing.T) {
+	if shell.Tmux() == "" {
+		t.Skip("no tmux here")
+	}
+	// A folder of its own for the sockets: tmux may leave one there.
+	tmp, err := os.MkdirTemp("", "lt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	t.Setenv("TMUX_TMPDIR", tmp)
+	dir := filepath.Join(tmp, "tmux-"+strconv.Itoa(os.Getuid()))
+	os.Mkdir(dir, 0o700)
+	name := "hang"
+	l, err := net.Listen("unix", filepath.Join(dir, name))
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	t.Setenv("LYS_TMUX_SERVER", name)
+	prev := []proto.TmuxWindow{{Session: "x"}}
+	if got, ok := listTmux(prev); ok || len(got) != 1 || got[0].Session != "x" {
+		t.Errorf("a server that does not answer: %+v %v", got, ok)
 	}
 }

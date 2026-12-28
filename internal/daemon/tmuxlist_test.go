@@ -16,7 +16,7 @@ import (
 // 2.0.4 read them, then the window's id, and the title.
 func tmuxLine(sep, view, window string, f ...string) string {
 	title := f[len(f)-1]
-	f = append(f[:len(f)-1:len(f)-1], view, window, "100", "1-2", title)
+	f = append(f[:len(f)-1:len(f)-1], view, window, "0", "1-2", title)
 	return strings.Join(f, sep) + "\n"
 }
 

@@ -25,8 +25,10 @@ var files embed.FS
 // folder (kero 02dae4e), then changed here in Lys 2.0.5 (views' names in
 // the pane records, writing through links). The extracted files carry it,
 // as the script keeps an installed program newer than its own copy, and
-// says when one is older: set it anew with every change.
-var Snapshot = time.Unix(1798451590, 0)
+// says when one is older: set it anew with every change, and add the
+// checksums (cksum) of the scripts it replaces to files/known-copies, as
+// copies installed before 2.0.5 carry their install time.
+var Snapshot = time.Unix(1798453797, 0)
 
 // Item is a line of the script's report: a piece, its state (ok,
 // missing, needed, done, error, …) and what to say of it.

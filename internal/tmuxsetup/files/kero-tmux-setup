@@ -99,7 +99,9 @@ install_file() {
   if [ -f "$dest" ] && cmp -s "$src" "$dest"; then return 0; fi
   backup "$dest"
   local tmp="$dest.kero-tmp.$$"
-  cp "$src" "$tmp" && chmod "$mode_bits" "$tmp" && mv -f "$tmp" "$dest"
+  # -p: the copy keeps the time of Lys's, for the newer-copy check
+  # (install_scripts).
+  cp -p "$src" "$tmp" && chmod "$mode_bits" "$tmp" && mv -f "$tmp" "$dest"
 }
 
 # --- settings -------------------------------------------------------------
@@ -477,17 +479,26 @@ reload() {
   else say reload warning "tmux-continuum's save line is not in status-right"; fi
 }
 
-run_apply() {
-  checks
-  write_settings || fail_after settings "could not write $SETTINGS"
+# Whether a file is a copy of a script an older Kero or Lys shipped.
+known_copy() { grep -qxF "$(cksum < "$1")" "$here/known-copies"; }
+
+install_scripts() {
   local s
   for s in $SCRIPTS; do
-    # A newer copy (from a newer Kero or align-setup) is never replaced by an older one.
-    if [ -f "$BIN/$s" ] && ! cmp -s "$here/bin/$s" "$BIN/$s" && [ "$BIN/$s" -nt "$here/bin/$s" ]; then
+    # A newer copy (from a newer Lys or align-setup) is never replaced by an
+    # older one. A copy an older Kero or Lys installed carries its install
+    # time: it is known by its checksum (known-copies) and replaced.
+    if [ -f "$BIN/$s" ] && ! cmp -s "$here/bin/$s" "$BIN/$s" && [ "$BIN/$s" -nt "$here/bin/$s" ] && ! known_copy "$BIN/$s"; then
       say "script:$s" newer "installed copy is newer than Lys's; left as it is"; continue
     fi
     install_file "$BIN/$s" "$here/bin/$s" 755 && say "script:$s" ok
   done
+}
+
+run_apply() {
+  checks
+  write_settings || fail_after settings "could not write $SETTINGS"
+  install_scripts
   clone_plugin tmux-resurrect "$RESURRECT_URL" "$RESURRECT_COMMIT" || fail_after plugin:tmux-resurrect "clone failed"
   clone_plugin tmux-continuum "$CONTINUUM_URL" "$CONTINUUM_COMMIT" || fail_after plugin:tmux-continuum "clone failed"
   if ! patch_applied; then
