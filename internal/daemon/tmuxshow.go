@@ -242,7 +242,15 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 		d.refreshTmux()
 		return nil
 	}
-	return d.runTmux(bin, args)
+	// As the list saw it before the rename, which lists again.
+	idle := p.Action == "rename" && d.claudeIdleTmux(p.Pane)
+	if err := d.runTmux(bin, args); err != nil {
+		return err
+	}
+	if idle {
+		d.renameClaudeTmux(bin, p.Pane, p.Name)
+	}
+	return nil
 }
 
 // tmuxCurrentWindows returns the window (@n) each session of State.Tmux's

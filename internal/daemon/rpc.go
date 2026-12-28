@@ -156,6 +156,10 @@ func (d *Daemon) call(c *controlConn, method string, raw json.RawMessage) (any, 
 		if s == nil {
 			return nil, fmt.Errorf("no session %q", p.ID)
 		}
+		if p.By == "" {
+			// The user's name, not an agent's: Claude's conversation takes it.
+			d.renameClaudePanes(p.ID, p.Name)
+		}
 		d.changed()
 		return true, nil
 
