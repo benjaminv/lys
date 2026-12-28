@@ -617,8 +617,10 @@ func viewBase(name string, sessions []shell.TmuxSession) string {
 }
 
 // keepLinked has tmux delete a view once no client shows it. keep-group
-// (tmux 3.4) keeps it while it is the last of its group; older tmux takes
-// on.
+// (tmux 3.4, CHANGES) keeps it while it is the last of its group. Older
+// tmux gets nothing: on would delete a view left the last of its group,
+// as when its session was killed elsewhere, with the windows it holds;
+// dropStaleLinked deletes the others, a while later.
 func keepLinked(bin string, socket []string, linked string) {
 	sessions, err := shell.TmuxSessions(bin, socket)
 	if err != nil || !isLysView(linked, sessions) {
@@ -626,10 +628,5 @@ func keepLinked(bin string, socket []string, linked string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	set := func(v string) error {
-		return tmuxCommand(ctx, bin, append(append([]string{}, socket...), "set-option", "-t", "="+linked+":", "destroy-unattached", v)...).Run()
-	}
-	if set("keep-group") != nil {
-		set("on")
-	}
+	tmuxCommand(ctx, bin, append(slices.Clone(socket), "set-option", "-t", "="+linked+":", "destroy-unattached", "keep-group")...).Run()
 }
