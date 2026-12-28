@@ -131,7 +131,7 @@ func listTmux(prev []proto.TmuxWindow) (ws []proto.TmuxWindow, ok bool) {
 	// The screens of the agents' panes, in one call, to tell their status.
 	var agents []string
 	for _, w := range ws {
-		if detect.Known(w.Agent) && agentMark(w, panes) == "" {
+		if detect.Known(w.Agent) && panes[w.Pane].mark == "" {
 			agents = append(agents, w.Pane)
 		}
 	}
@@ -180,12 +180,17 @@ type tmuxPane struct {
 
 // agentMark is the hooks' mark of the window's agent. A mark outlives an
 // agent that ended without the hooks' last word, as one that crashed: it
-// stands only while an agent runs.
+// stands only while a program other than the pane's shell is in front,
+// which may be a wrapper script that runs the agent.
 func agentMark(w proto.TmuxWindow, panes map[string]tmuxPane) string {
-	if w.Agent == "" {
+	p := panes[w.Pane]
+	if p.mark == "" || w.Agent != "" {
+		return p.mark
+	}
+	if foregroundOf(p.pid) == 0 {
 		return ""
 	}
-	return panes[w.Pane].mark
+	return p.mark
 }
 
 // runtimes run the scripts that are agents, as Gemini CLI's and pi's,

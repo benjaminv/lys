@@ -269,6 +269,19 @@ func TestListTmux(t *testing.T) {
 	if w := byPane[shellPane]; w.Agent != "" || w.Status != "" {
 		t.Errorf("a shell's mark, its agent gone, stands: %+v", w)
 	}
+	// A wrapper that runs the agent without exec keeps the mark.
+	wrapper := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "wrapper", "/bin/sh")
+	tmux("send-keys", "-t", wrapper, "sh -c 'sleep 30; true'", "Enter")
+	tmux("set-option", "-p", "-t", wrapper, "@lys_agent_state", "waiting")
+	waitTmux(t, func() bool {
+		ws, _ := listTmux(nil)
+		for _, w := range ws {
+			if w.Pane == wrapper {
+				return w.Status == proto.Waiting
+			}
+		}
+		return false
+	})
 	tmux("send-keys", "-t", shellPane, "echo lys-screen-test", "Enter")
 	waitTmux(t, func() bool {
 		return strings.Contains(captureScreens(t.Context(), shell.Tmux(), []string{shellPane})[shellPane], "lys-screen-test")
