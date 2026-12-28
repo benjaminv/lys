@@ -281,6 +281,14 @@ func TestTmuxStartingViewHidden(t *testing.T) {
 	if !a.tmuxHidden(h, &s) {
 		t.Error("a starting view is listed")
 	}
+	// A list that failed, empty, leaves a view that runs hidden.
+	ws := h.tmux
+	h.tmux = nil
+	run := proto.Session{ID: "r", Panes: []proto.Pane{{ID: "rp", Command: cmd, Tmux: "%1", Process: "tmux", Status: proto.Working}}}
+	if !a.tmuxHidden(h, &run) {
+		t.Error("an empty list shows a running view")
+	}
+	h.tmux = ws
 	s.Panes[0].Status = proto.Exited
 	if a.tmuxHidden(h, &s) {
 		t.Error("an ended view is hidden")

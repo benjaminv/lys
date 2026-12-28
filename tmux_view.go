@@ -537,9 +537,10 @@ func (a *App) tmuxMode(h *host) bool {
 // windows, which the sidebar's tmux groups list: it stays out of the
 // projects, whether or not the host is in tmux mode. One that tmux
 // no longer runs in, as when the window it showed is gone, stays in
-// view, to be closed.
+// view, to be closed. Its panes tell, not the host's list, which a
+// list that failed leaves empty.
 func (a *App) tmuxHidden(h *host, s *proto.Session) bool {
-	if len(h.tmux) == 0 || !tmuxViewer(s) {
+	if !tmuxViewer(s) {
 		return false
 	}
 	for _, p := range s.Panes {
