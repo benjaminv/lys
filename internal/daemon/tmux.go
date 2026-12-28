@@ -5,7 +5,6 @@ package daemon
 import (
 	"context"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -97,8 +96,8 @@ func probeTmux(clientPID int, args []string) (tmuxView, bool) {
 		}
 		v := tmuxView{at: time.Now(), pane: f[1], tty: f[3], session: f[4], dir: f[6], title: f[7], bin: bin, socket: tmuxSocket(args)}
 		v.clients, _ = strconv.Atoi(f[5])
-		if shell, err := strconv.Atoi(f[2]); err == nil {
-			v.member = foregroundOf(ctx, shell)
+		if pid, err := strconv.Atoi(f[2]); err == nil {
+			v.member = foregroundOf(pid)
 		}
 		if screen, err := tmux("capture-pane", "-p", "-t", v.pane); err == nil {
 			v.screen = screen
@@ -127,20 +126,30 @@ func tmuxBinary(clientPID int, args []string) string {
 }
 
 // foregroundOf returns a process of the foreground job of the terminal
-// shell runs in, 0 while the shell itself is in front.
-func foregroundOf(ctx context.Context, shell int) int {
-	out, err := exec.CommandContext(ctx, "ps", "-o", "tpgid=", "-p", strconv.Itoa(shell)).Output()
-	if err != nil {
+// pid runs in, 0 while a shell is in front. A pane started with its
+// program, as tmux new-window claude, has that program as pid, in front.
+func foregroundOf(pid int) int {
+	pg := termGroup(pid)
+	if pg <= 0 {
 		return 0
 	}
-	pg, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil || pg <= 0 || pg == shell {
+	if pg == pid && isShellName(procName(pid)) {
 		return 0
 	}
 	if m, ok := groupMember(pg); ok {
 		return m
 	}
 	return 0
+}
+
+// isShellName reports whether a process's name is a shell's: a login
+// shell's starts with -.
+func isShellName(name string) bool {
+	switch strings.TrimPrefix(name, "-") {
+	case "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "yash", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh":
+		return true
+	}
+	return false
 }
 
 // followTmux starts asking the server of the tmux client member, when it

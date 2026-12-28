@@ -209,3 +209,17 @@ func TestTmuxWindowRenameTrailingSemicolon(t *testing.T) {
 		t.Errorf("window = %q", got)
 	}
 }
+
+// A pane started with its program has it in front; a shell at its prompt
+// has none.
+func TestForegroundOfAPaneStartedWithItsProgram(t *testing.T) {
+	tmux := tmuxServer(t)
+	prog := tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "prog", "sleep 30")
+	sh := tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "sh", "/bin/sh")
+	pid, _ := strconv.Atoi(prog)
+	waitFor(t, func() bool { return foregroundOf(pid) == pid })
+	time.Sleep(200 * time.Millisecond)
+	if pid, _ := strconv.Atoi(sh); foregroundOf(pid) != 0 {
+		t.Errorf("a shell at its prompt has %d in front", foregroundOf(pid))
+	}
+}
