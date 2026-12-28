@@ -453,3 +453,20 @@ func TestTmuxDragFollowExpire(t *testing.T) {
 		t.Errorf("an old follow stays: %q", a.tmuxFollow)
 	}
 }
+
+// The tmux setup's report reads in the app's language: no raw state, and
+// the login agents named once.
+func TestTmuxSetupWords(t *testing.T) {
+	if got := tmuxSetupTitle("agents"); got != locales.TmuxSetupAgents() {
+		t.Errorf("agents: %q", got)
+	}
+	if got := tmuxSetupTitle("agent:save"); got != locales.TmuxSetupAgent("save") {
+		t.Errorf("agent:save: %q", got)
+	}
+	if got := tmuxSetupStateText("unloaded"); got != locales.TmuxStateUnloaded() {
+		t.Errorf("unloaded: %q", got)
+	}
+	if got := tmuxSetupStateText("brand-new"); got != "brand-new" {
+		t.Errorf("an unknown state: %q", got)
+	}
+}

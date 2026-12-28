@@ -34,8 +34,15 @@ func (a *App) tmuxSetupRow(c *ui.Context, pal *palette, h *host) {
 			if button(c, "tmux-check-"+h.name, locales.TmuxSetupCheck(), "", false, pal) && !st.busy {
 				a.runTmuxSetup(h, "status")
 			}
+			// Asked first: it changes the machine's tmux and login.
 			if button(c, "tmux-apply-"+h.name, locales.TmuxSetupApply(), "", true, pal) && !st.busy {
-				a.runTmuxSetup(h, "apply")
+				a.ss.confirm = &confirmation{
+					open:   true,
+					title:  locales.TmuxSetupApplyTitle(h.label()),
+					detail: locales.TmuxSetupApplyDetail(h.label()),
+					action: locales.TmuxSetupApply(),
+					run:    func() { a.runTmuxSetup(h, "apply") },
+				}
 			}
 		})
 	})
@@ -55,7 +62,7 @@ func (a *App) tmuxSetupRow(c *ui.Context, pal *palette, h *host) {
 			}
 			ui.Row(c).Gap(10).Children(func() {
 				ui.Text(c, tmuxSetupTitle(it.Key)).FontSize(12).TextColor(pal.text).Width(190).SingleLine().Ellipsis("…")
-				ui.Text(c, it.State).FontSize(12).TextColor(fg).Width(80).SingleLine()
+				ui.Text(c, tmuxSetupStateText(it.State)).FontSize(12).TextColor(fg).Width(80).SingleLine().Ellipsis("…")
 				ui.Text(c, it.Detail).FontSize(12).TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 		}
@@ -142,15 +149,84 @@ func tmuxSetupTitle(key string) string {
 	case "plugin:tmux-continuum":
 		return "tmux-continuum"
 	case "patch":
-		return "tmux-resurrect patch"
+		return locales.TmuxSetupPatch()
 	case "hook":
-		return "Claude Code hook"
+		return locales.TmuxSetupHook()
 	case "kero-conf":
 		return "~/.config/kero/tmux.conf"
 	case "tmux-conf":
 		return "~/.tmux.conf"
-	case "agent:save", "agent:server", "agents":
-		return "login agent " + strings.TrimPrefix(key, "agent:")
+	case "agents":
+		return locales.TmuxSetupAgents()
+	case "backup":
+		return locales.TmuxSetupBackup()
+	case "linger":
+		return locales.TmuxSetupLinger()
+	case "server":
+		return locales.TmuxSetupServer()
+	case "result":
+		return locales.TmuxSetupResult()
+	case "reload":
+		return locales.TmuxSetupReload()
+	}
+	if kind, ok := strings.CutPrefix(key, "agent:"); ok {
+		return locales.TmuxSetupAgent(kind)
 	}
 	return strings.TrimPrefix(key, "script:")
+}
+
+// tmuxSetupStateText words a piece's state as the setup script says it;
+// one it does not know, as it says it.
+func tmuxSetupStateText(state string) string {
+	switch state {
+	case "ok":
+		return locales.TmuxStateOk()
+	case "missing":
+		return locales.TmuxStateMissing()
+	case "other":
+		return locales.TmuxStateOther()
+	case "pending":
+		return locales.TmuxStatePending()
+	case "needed":
+		return locales.TmuxStateNeeded()
+	case "fails":
+		return locales.TmuxStateFails()
+	case "differs":
+		return locales.TmuxStateDiffers()
+	case "broken":
+		return locales.TmuxStateBroken()
+	case "unknown":
+		return locales.TmuxStateUnknown()
+	case "skipped":
+		return locales.TmuxStateSkipped()
+	case "unloaded":
+		return locales.TmuxStateUnloaded()
+	case "disabled":
+		return locales.TmuxStateDisabled()
+	case "note":
+		return locales.TmuxStateNote()
+	case "running":
+		return locales.TmuxStateRunning()
+	case "stopped":
+		return locales.TmuxStateStopped()
+	case "written":
+		return locales.TmuxStateWritten()
+	case "installed":
+		return locales.TmuxStateInstalled()
+	case "error":
+		return locales.TmuxStateError()
+	case "migrated":
+		return locales.TmuxStateMigrated()
+	case "added":
+		return locales.TmuxStateAdded()
+	case "removed":
+		return locales.TmuxStateRemoved()
+	case "loaded":
+		return locales.TmuxStateLoaded()
+	case "enabled":
+		return locales.TmuxStateEnabled()
+	case "warning":
+		return locales.TmuxStateWarning()
+	}
+	return state
 }

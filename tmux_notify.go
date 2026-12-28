@@ -130,12 +130,16 @@ func (a *App) notifyTmux(first bool) (waiting, unread int) {
 			default:
 				continue
 			}
-			if a.set.BounceDock && (w.Status == proto.Waiting || w.Status == proto.Failed) {
-				mygo.App.Dock.Bounce(false)
-			}
 			if a.tmuxNotice != nil {
 				a.tmuxNotice(title)
 				continue
+			}
+			// No window: tests, where the Dock and notifications hang.
+			if a.win == nil {
+				continue
+			}
+			if a.set.BounceDock && (w.Status == proto.Waiting || w.Status == proto.Failed) {
+				mygo.App.Dock.Bounce(false)
 			}
 			a.showTmuxNotification(h, w, k, title, body)
 		}

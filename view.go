@@ -402,7 +402,8 @@ func (a *App) projectGroups(c *ui.Context, pal *palette, h *host, gs []group, gi
 	if pal.dark {
 		inset++
 	}
-	line := ui.Row(c.Key("empty-"+h.name)).Height(24).Margin(top, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
+	line := ui.Row(c.Key("empty-"+h.name)).Height(24).Margin(top, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6).
+		Label(locales.SidebarEmptyProjects(len(empty)))
 	if line.Clicked() {
 		a.toggleProject(key)
 	}

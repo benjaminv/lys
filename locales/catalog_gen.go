@@ -6424,6 +6424,386 @@ func (msgs Messages) HostConnect() string {
 	return Catalog.Format(msgs.locale, "hostConnect", nil)
 }
 
+// TmuxStateOk says "OK"
+// in the language the app shows.
+func TmuxStateOk() string { return In(i18n.Locale()).TmuxStateOk() }
+
+// TmuxStateOk says "OK"
+// in the language of msgs.
+func (msgs Messages) TmuxStateOk() string {
+	return Catalog.Format(msgs.locale, "tmuxStateOk", nil)
+}
+
+// TmuxStateMissing says "missing"
+// in the language the app shows.
+func TmuxStateMissing() string { return In(i18n.Locale()).TmuxStateMissing() }
+
+// TmuxStateMissing says "missing"
+// in the language of msgs.
+func (msgs Messages) TmuxStateMissing() string {
+	return Catalog.Format(msgs.locale, "tmuxStateMissing", nil)
+}
+
+// TmuxStateOther says "other"
+// in the language the app shows.
+func TmuxStateOther() string { return In(i18n.Locale()).TmuxStateOther() }
+
+// TmuxStateOther says "other"
+// in the language of msgs.
+func (msgs Messages) TmuxStateOther() string {
+	return Catalog.Format(msgs.locale, "tmuxStateOther", nil)
+}
+
+// TmuxStatePending says "pending"
+// in the language the app shows.
+func TmuxStatePending() string { return In(i18n.Locale()).TmuxStatePending() }
+
+// TmuxStatePending says "pending"
+// in the language of msgs.
+func (msgs Messages) TmuxStatePending() string {
+	return Catalog.Format(msgs.locale, "tmuxStatePending", nil)
+}
+
+// TmuxStateNeeded says "needed"
+// in the language the app shows.
+func TmuxStateNeeded() string { return In(i18n.Locale()).TmuxStateNeeded() }
+
+// TmuxStateNeeded says "needed"
+// in the language of msgs.
+func (msgs Messages) TmuxStateNeeded() string {
+	return Catalog.Format(msgs.locale, "tmuxStateNeeded", nil)
+}
+
+// TmuxStateFails says "fails"
+// in the language the app shows.
+func TmuxStateFails() string { return In(i18n.Locale()).TmuxStateFails() }
+
+// TmuxStateFails says "fails"
+// in the language of msgs.
+func (msgs Messages) TmuxStateFails() string {
+	return Catalog.Format(msgs.locale, "tmuxStateFails", nil)
+}
+
+// TmuxStateDiffers says "differs"
+// in the language the app shows.
+func TmuxStateDiffers() string { return In(i18n.Locale()).TmuxStateDiffers() }
+
+// TmuxStateDiffers says "differs"
+// in the language of msgs.
+func (msgs Messages) TmuxStateDiffers() string {
+	return Catalog.Format(msgs.locale, "tmuxStateDiffers", nil)
+}
+
+// TmuxStateBroken says "broken"
+// in the language the app shows.
+func TmuxStateBroken() string { return In(i18n.Locale()).TmuxStateBroken() }
+
+// TmuxStateBroken says "broken"
+// in the language of msgs.
+func (msgs Messages) TmuxStateBroken() string {
+	return Catalog.Format(msgs.locale, "tmuxStateBroken", nil)
+}
+
+// TmuxStateUnknown says "unknown"
+// in the language the app shows.
+func TmuxStateUnknown() string { return In(i18n.Locale()).TmuxStateUnknown() }
+
+// TmuxStateUnknown says "unknown"
+// in the language of msgs.
+func (msgs Messages) TmuxStateUnknown() string {
+	return Catalog.Format(msgs.locale, "tmuxStateUnknown", nil)
+}
+
+// TmuxStateSkipped says "skipped"
+// in the language the app shows.
+func TmuxStateSkipped() string { return In(i18n.Locale()).TmuxStateSkipped() }
+
+// TmuxStateSkipped says "skipped"
+// in the language of msgs.
+func (msgs Messages) TmuxStateSkipped() string {
+	return Catalog.Format(msgs.locale, "tmuxStateSkipped", nil)
+}
+
+// TmuxStateUnloaded says "not loaded"
+// in the language the app shows.
+func TmuxStateUnloaded() string { return In(i18n.Locale()).TmuxStateUnloaded() }
+
+// TmuxStateUnloaded says "not loaded"
+// in the language of msgs.
+func (msgs Messages) TmuxStateUnloaded() string {
+	return Catalog.Format(msgs.locale, "tmuxStateUnloaded", nil)
+}
+
+// TmuxStateDisabled says "disabled"
+// in the language the app shows.
+func TmuxStateDisabled() string { return In(i18n.Locale()).TmuxStateDisabled() }
+
+// TmuxStateDisabled says "disabled"
+// in the language of msgs.
+func (msgs Messages) TmuxStateDisabled() string {
+	return Catalog.Format(msgs.locale, "tmuxStateDisabled", nil)
+}
+
+// TmuxStateNote says "note"
+// in the language the app shows.
+func TmuxStateNote() string { return In(i18n.Locale()).TmuxStateNote() }
+
+// TmuxStateNote says "note"
+// in the language of msgs.
+func (msgs Messages) TmuxStateNote() string {
+	return Catalog.Format(msgs.locale, "tmuxStateNote", nil)
+}
+
+// TmuxStateRunning says "running"
+// in the language the app shows.
+func TmuxStateRunning() string { return In(i18n.Locale()).TmuxStateRunning() }
+
+// TmuxStateRunning says "running"
+// in the language of msgs.
+func (msgs Messages) TmuxStateRunning() string {
+	return Catalog.Format(msgs.locale, "tmuxStateRunning", nil)
+}
+
+// TmuxStateStopped says "stopped"
+// in the language the app shows.
+func TmuxStateStopped() string { return In(i18n.Locale()).TmuxStateStopped() }
+
+// TmuxStateStopped says "stopped"
+// in the language of msgs.
+func (msgs Messages) TmuxStateStopped() string {
+	return Catalog.Format(msgs.locale, "tmuxStateStopped", nil)
+}
+
+// TmuxStateWritten says "written"
+// in the language the app shows.
+func TmuxStateWritten() string { return In(i18n.Locale()).TmuxStateWritten() }
+
+// TmuxStateWritten says "written"
+// in the language of msgs.
+func (msgs Messages) TmuxStateWritten() string {
+	return Catalog.Format(msgs.locale, "tmuxStateWritten", nil)
+}
+
+// TmuxStateInstalled says "installed"
+// in the language the app shows.
+func TmuxStateInstalled() string { return In(i18n.Locale()).TmuxStateInstalled() }
+
+// TmuxStateInstalled says "installed"
+// in the language of msgs.
+func (msgs Messages) TmuxStateInstalled() string {
+	return Catalog.Format(msgs.locale, "tmuxStateInstalled", nil)
+}
+
+// TmuxStateError says "error"
+// in the language the app shows.
+func TmuxStateError() string { return In(i18n.Locale()).TmuxStateError() }
+
+// TmuxStateError says "error"
+// in the language of msgs.
+func (msgs Messages) TmuxStateError() string {
+	return Catalog.Format(msgs.locale, "tmuxStateError", nil)
+}
+
+// TmuxStateMigrated says "migrated"
+// in the language the app shows.
+func TmuxStateMigrated() string { return In(i18n.Locale()).TmuxStateMigrated() }
+
+// TmuxStateMigrated says "migrated"
+// in the language of msgs.
+func (msgs Messages) TmuxStateMigrated() string {
+	return Catalog.Format(msgs.locale, "tmuxStateMigrated", nil)
+}
+
+// TmuxStateAdded says "added"
+// in the language the app shows.
+func TmuxStateAdded() string { return In(i18n.Locale()).TmuxStateAdded() }
+
+// TmuxStateAdded says "added"
+// in the language of msgs.
+func (msgs Messages) TmuxStateAdded() string {
+	return Catalog.Format(msgs.locale, "tmuxStateAdded", nil)
+}
+
+// TmuxStateRemoved says "removed"
+// in the language the app shows.
+func TmuxStateRemoved() string { return In(i18n.Locale()).TmuxStateRemoved() }
+
+// TmuxStateRemoved says "removed"
+// in the language of msgs.
+func (msgs Messages) TmuxStateRemoved() string {
+	return Catalog.Format(msgs.locale, "tmuxStateRemoved", nil)
+}
+
+// TmuxStateLoaded says "loaded"
+// in the language the app shows.
+func TmuxStateLoaded() string { return In(i18n.Locale()).TmuxStateLoaded() }
+
+// TmuxStateLoaded says "loaded"
+// in the language of msgs.
+func (msgs Messages) TmuxStateLoaded() string {
+	return Catalog.Format(msgs.locale, "tmuxStateLoaded", nil)
+}
+
+// TmuxStateEnabled says "enabled"
+// in the language the app shows.
+func TmuxStateEnabled() string { return In(i18n.Locale()).TmuxStateEnabled() }
+
+// TmuxStateEnabled says "enabled"
+// in the language of msgs.
+func (msgs Messages) TmuxStateEnabled() string {
+	return Catalog.Format(msgs.locale, "tmuxStateEnabled", nil)
+}
+
+// TmuxStateWarning says "warning"
+// in the language the app shows.
+func TmuxStateWarning() string { return In(i18n.Locale()).TmuxStateWarning() }
+
+// TmuxStateWarning says "warning"
+// in the language of msgs.
+func (msgs Messages) TmuxStateWarning() string {
+	return Catalog.Format(msgs.locale, "tmuxStateWarning", nil)
+}
+
+// TmuxSetupHook says "Claude Code hook"
+// in the language the app shows.
+func TmuxSetupHook() string { return In(i18n.Locale()).TmuxSetupHook() }
+
+// TmuxSetupHook says "Claude Code hook"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupHook() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupHook", nil)
+}
+
+// TmuxSetupPatch says "tmux-resurrect patch"
+// in the language the app shows.
+func TmuxSetupPatch() string { return In(i18n.Locale()).TmuxSetupPatch() }
+
+// TmuxSetupPatch says "tmux-resurrect patch"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupPatch() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupPatch", nil)
+}
+
+// TmuxSetupAgent says "Login agent: {kind}"
+// in the language the app shows.
+func TmuxSetupAgent(kind string) string { return In(i18n.Locale()).TmuxSetupAgent(kind) }
+
+// TmuxSetupAgent says "Login agent: {kind}"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupAgent(kind string) string {
+	return Catalog.Format(msgs.locale, "tmuxSetupAgent", map[string]any{"kind": kind})
+}
+
+// TmuxSetupAgents says "Login agents"
+// in the language the app shows.
+func TmuxSetupAgents() string { return In(i18n.Locale()).TmuxSetupAgents() }
+
+// TmuxSetupAgents says "Login agents"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupAgents() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupAgents", nil)
+}
+
+// TmuxSetupBackup says "Backup"
+// in the language the app shows.
+func TmuxSetupBackup() string { return In(i18n.Locale()).TmuxSetupBackup() }
+
+// TmuxSetupBackup says "Backup"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupBackup() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupBackup", nil)
+}
+
+// TmuxSetupLinger says "Run at boot (systemd linger)"
+// in the language the app shows.
+func TmuxSetupLinger() string { return In(i18n.Locale()).TmuxSetupLinger() }
+
+// TmuxSetupLinger says "Run at boot (systemd linger)"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupLinger() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupLinger", nil)
+}
+
+// TmuxSetupServer says "tmux server"
+// in the language the app shows.
+func TmuxSetupServer() string { return In(i18n.Locale()).TmuxSetupServer() }
+
+// TmuxSetupServer says "tmux server"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupServer() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupServer", nil)
+}
+
+// TmuxSetupResult says "Result"
+// in the language the app shows.
+func TmuxSetupResult() string { return In(i18n.Locale()).TmuxSetupResult() }
+
+// TmuxSetupResult says "Result"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupResult() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupResult", nil)
+}
+
+// TmuxSetupReload says "Reload"
+// in the language the app shows.
+func TmuxSetupReload() string { return In(i18n.Locale()).TmuxSetupReload() }
+
+// TmuxSetupReload says "Reload"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupReload() string {
+	return Catalog.Format(msgs.locale, "tmuxSetupReload", nil)
+}
+
+// TmuxSetupApplyTitle says "Set up tmux on {host}?"
+// in the language the app shows.
+func TmuxSetupApplyTitle(host string) string { return In(i18n.Locale()).TmuxSetupApplyTitle(host) }
+
+// TmuxSetupApplyTitle says "Set up tmux on {host}?"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupApplyTitle(host string) string {
+	return Catalog.Format(msgs.locale, "tmuxSetupApplyTitle", map[string]any{"host": host})
+}
+
+// TmuxSetupApplyDetail says "This installs tmux-resurrect and tmux-continuum, adds the Claude Code hook, writes Lys's lines in ~/.tmux.conf, and s…"
+// in the language the app shows.
+func TmuxSetupApplyDetail(host string) string { return In(i18n.Locale()).TmuxSetupApplyDetail(host) }
+
+// TmuxSetupApplyDetail says "This installs tmux-resurrect and tmux-continuum, adds the Claude Code hook, writes Lys's lines in ~/.tmux.conf, and s…"
+// in the language of msgs.
+func (msgs Messages) TmuxSetupApplyDetail(host string) string {
+	return Catalog.Format(msgs.locale, "tmuxSetupApplyDetail", map[string]any{"host": host})
+}
+
+// SetLysServer says "Lys server"
+// in the language the app shows.
+func SetLysServer() string { return In(i18n.Locale()).SetLysServer() }
+
+// SetLysServer says "Lys server"
+// in the language of msgs.
+func (msgs Messages) SetLysServer() string {
+	return Catalog.Format(msgs.locale, "setLysServer", nil)
+}
+
+// TmuxRenameWindow says "Window name"
+// in the language the app shows.
+func TmuxRenameWindow() string { return In(i18n.Locale()).TmuxRenameWindow() }
+
+// TmuxRenameWindow says "Window name"
+// in the language of msgs.
+func (msgs Messages) TmuxRenameWindow() string {
+	return Catalog.Format(msgs.locale, "tmuxRenameWindow", nil)
+}
+
+// TmuxRenameSession says "tmux session name"
+// in the language the app shows.
+func TmuxRenameSession() string { return In(i18n.Locale()).TmuxRenameSession() }
+
+// TmuxRenameSession says "tmux session name"
+// in the language of msgs.
+func (msgs Messages) TmuxRenameSession() string {
+	return Catalog.Format(msgs.locale, "tmuxRenameSession", nil)
+}
+
 // HostStaleTip says "The service on {host} still runs Lys {was}, and Lys {version} is installed there: restart it to run the new version."
 // in the language the app shows.
 func HostStaleTip(host string, was string, version string) string {

@@ -93,10 +93,12 @@ func settingsIndex() []searchEntry {
 		{"forwards", locales.SetForwardAdd(), "add forward tunnel port"},
 		{"hosts", locales.SetHostAdd(), "add host address ssh wsl https"},
 		{"hosts", locales.SetHostRemoteControl(), "remote-control host lys do focus"},
+		{"hosts", locales.SetHostTmux(), "tmux host sessions run keep ssh"},
+		{"hosts", locales.SetTmuxSetup(), "tmux setup resurrect continuum claude hook login agent restart reboot"},
 		{"hosts", locales.SetListen(), "listen tailnet tailscale share this computer host port 7373 listen-allow"},
 
 		{"advanced", locales.SetConfigFile(), "configuration ghostty edit file dotfiles"},
-		{"advanced", "Lys server", "lysd kerod daemon background service restart sessions"},
+		{"advanced", locales.SetLysServer(), "lysd kerod daemon background service restart sessions"},
 		{"advanced", locales.SetLog(), "kerod log debug"},
 		{"advanced", locales.SetFolder(), "data directory finder"},
 		{"advanced", locales.SetReset(), "defaults reset"},

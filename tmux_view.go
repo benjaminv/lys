@@ -60,7 +60,8 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 	if pal.dark {
 		inset++
 	}
-	line := ui.Row(c.Key("hidden-"+h.name)).Height(24).Margin(14, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
+	line := ui.Row(c.Key("hidden-"+h.name)).Height(24).Margin(14, 0, 2, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6).
+		Label(locales.SidebarHiddenTmux(len(hidden)))
 	if line.Clicked() {
 		a.toggleProject(key)
 	}
@@ -238,7 +239,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 	}
 	hdr.Children(func() {
 		if renaming {
-			in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).AutoFocus()
+			in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).AutoFocus().Label(locales.TmuxRenameSession())
 			switch {
 			case in.Shortcut(0, ui.KeyEscape):
 				a.tmuxRenamingSes = ""
@@ -443,7 +444,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		ui.Icon(c, programIcon(&pane)).Size(size, size).TextColor(programColor(pal, &pane)).Shrink(0)
 		name := func() {
 			if renaming {
-				in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(13.5).AutoFocus()
+				in := ui.TextInputBase(c.Key("rename"), &a.renameBuf).Grow(1).MinWidth(0).FontSize(13.5).AutoFocus().Label(locales.TmuxRenameWindow())
 				switch {
 				case in.Shortcut(0, ui.KeyEscape):
 					a.tmuxRenaming = ""

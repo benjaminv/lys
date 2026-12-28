@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"kero/internal/proto"
 )
@@ -192,5 +193,26 @@ func TestTmuxNewServerNoMarks(t *testing.T) {
 	h.tmux = []proto.TmuxWindow{{Session: "work", Index: 1, Name: "api", Pane: "%1", Server: "200-2", Status: proto.Idle, Agent: "claude"}}
 	if _, u := a.notifyTmux(false); u != 0 || a.tmuxUnread[old] {
 		t.Fatalf("unread %d, marks %v", u, a.tmuxUnread)
+	}
+}
+
+// With no window, as in tests, a finish tells nothing: no notification,
+// no Dock, which would hang.
+func TestTmuxNotifyNoWindow(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.set.NotifyDone, a.set.BounceDock = true, true
+	h.tmux[0].Status, h.tmux[0].Agent = proto.Working, "claude"
+	a.notifyTmux(true)
+	a.tmuxStateCame(h)
+	h.tmux[0].Status = proto.Failed
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.notifyTmux(false)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("notifyTmux hangs with no window")
 	}
 }
