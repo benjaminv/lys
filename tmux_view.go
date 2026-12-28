@@ -670,7 +670,7 @@ func tmuxName(w proto.TmuxWindow) string {
 	t := strings.TrimLeftFunc(w.Title, func(r rune) bool {
 		return r == '✳' || r >= 0x2800 && r <= 0x28FF || unicode.IsSpace(r)
 	})
-	if w.Agent != "" && t != "" {
+	if w.Agent != "" && t != "" && !(w.Named && w.Name != "") {
 		return t
 	}
 	if w.Name != "" {
