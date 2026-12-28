@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kero/internal/detect"
 	"kero/internal/shell"
 )
 
@@ -99,8 +100,13 @@ func probeTmux(clientPID int, args []string) (tmuxView, bool) {
 		if pid, err := strconv.Atoi(f[2]); err == nil {
 			v.member = foregroundOf(pid)
 		}
-		if screen, err := tmux("capture-pane", "-p", "-t", v.pane); err == nil {
-			v.screen = screen
+		// Only an agent's screen tells its status (pane.look).
+		if v.member != 0 {
+			if _, agent, _ := nameProc(v.member); detect.Known(agent) {
+				if screen, err := tmux("capture-pane", "-p", "-t", v.pane); err == nil {
+					v.screen = screen
+				}
+			}
 		}
 		return v, true
 	}
@@ -158,6 +164,11 @@ func (s *pane) followTmux(member int, now time.Time) {
 	if s.tmuxAsking || now.Sub(s.tmuxAsked) < tmuxEvery {
 		return
 	}
+	if s.d != nil && s.d.tmuxFollowed.Load() == 0 {
+		// No app shows what tmux shows: the last view stands till one
+		// comes (tmuxShown).
+		return
+	}
 	s.tmuxAsking, s.tmuxAsked = true, now
 	args := procArgs(member)
 	go func() {
@@ -190,7 +201,22 @@ func (s *pane) followTmux(member int, now time.Time) {
 // tmuxShown returns the view of the tmux pane the client shows, while it
 // is fresh; s.mu is held.
 func (s *pane) tmuxShown(now time.Time) (tmuxView, bool) {
-	if s.tmux.at.IsZero() || now.Sub(s.tmux.at) > tmuxFresh {
+	if s.tmux.at.IsZero() {
+		return tmuxView{}, false
+	}
+	// Unasked while no app follows, the view ages only from when one came:
+	// else the agent in tmux would seem to end, and start again after.
+	since := s.tmux.at
+	if s.d != nil {
+		followed := s.d.tmuxFollowed.Load()
+		if followed == 0 {
+			return s.tmux, true
+		}
+		if t := time.UnixMilli(followed); t.After(since) {
+			since = t
+		}
+	}
+	if now.Sub(since) > tmuxFresh {
 		return tmuxView{}, false
 	}
 	return s.tmux, true
