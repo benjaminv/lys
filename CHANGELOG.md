@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.9
+
+- A session that shows a tmux window beside a pane of your own is named
+  from your own pane, not after the window, which the sidebar lists
+  already. A name you chose still stays.
+
 ## 2.0.8
 
 - Renaming keeps reaching Claude when the terminal has its extended
