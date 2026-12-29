@@ -151,8 +151,9 @@ func plainLines(vt string) []plainLine {
 			for j < len(vt) && (vt[j] < 0x40 || vt[j] > 0x7e) {
 				j++
 			}
-			if j < len(vt) && vt[j] == 'm' {
-				st = st.sgr(vt[i+2 : j])
+			// A private marker (<=>?) makes it no SGR: ESC[>4;2m is modifyOtherKeys.
+			if p := vt[i+2 : j]; j < len(vt) && vt[j] == 'm' && (p == "" || p[0] < '<' || p[0] > '?') {
+				st = st.sgr(p)
 			}
 			i = j + 1
 		case c == '\x1b' && i+1 < len(vt) && vt[i+1] == ']':

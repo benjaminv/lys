@@ -32,6 +32,8 @@ func TestClaudePromptEmpty(t *testing.T) {
 		{"dim in true colour", fmt.Sprintf(claudeBox, "\x1b[2;38;2;9;9;9mTry it\x1b[0m"), true},
 		{"colon colour", fmt.Sprintf(claudeBox, "\x1b[38:2::1:2:3mx\x1b[0m"), false},
 		{"a link under the box", fmt.Sprintf(claudeBox, "") + "\x1b]8;id=a;file:///x\x1b\\~/x\x1b]8;;\a\r\n", true},
+		{"modifyOtherKeys before typed text", "\x1b[>4;2m" + fmt.Sprintf(claudeBox, "typed"), false},
+		{"modifyOtherKeys before an empty box", "\x1b[>4;2m" + fmt.Sprintf(claudeBox, ""), true},
 		{"a link typed", fmt.Sprintf(claudeBox, "\x1b]8;;file:///x\x1b\\x\x1b]8;;\x1b\\"), false},
 	} {
 		// Wherever the cursor is: at the box's start, it takes no typed
@@ -112,8 +114,15 @@ func TestClaudePromptEmptySnapshot(t *testing.T) {
 		}
 	}
 	// The grey suggestion of a light background, by the cursor: on the
-	// screen as it is, then with lines scrolled out above it.
-	for i, above := range []string{"\x1b[2J\x1b[H", "\x1b[2J\x1b[H" + strings.Repeat("❯ earlier\r\n", 30)} {
+	// screen as it is, with lines scrolled out above it, with wrapped rows
+	// above and on the screen, and on the alternate screen over scrollback.
+	clear := "\x1b[?1049l\x1b[2J\x1b[H"
+	for i, above := range []string{
+		clear,
+		clear + strings.Repeat("❯ earlier\r\n", 30),
+		clear + strings.Repeat(strings.Repeat("w", 100)+"\r\n", 5) + strings.Repeat("v", 50) + "\r\n",
+		clear + strings.Repeat("❯ earlier\r\n", 30) + "\x1b[?1049h\x1b[2J\x1b[H",
+	} {
 		for _, grey := range []string{"\x1b[38;2;95;95;95m", "\x1b[38;5;240m", "\x1b[90m"} {
 			for _, c := range []struct {
 				move string
