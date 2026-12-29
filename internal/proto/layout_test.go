@@ -90,3 +90,40 @@ func TestLayoutMoveSwap(t *testing.T) {
 		t.Error("a pane moved onto itself")
 	}
 }
+
+// Beside a pane of the user's own, a tmux window shown names nothing; a
+// session of tmux windows alone, and a chosen name, are as before.
+func TestDisplayNameTmuxMixed(t *testing.T) {
+	view := Pane{ID: "v", Command: []string{"lys", "__tmux", "CTO", "1"}, Process: "claude", Agent: "claude", Title: "✳ CTO on MBA", Dir: "/src", Status: Working}
+	own := Pane{ID: "o", Shell: "zsh", Dir: "/src/daudo_demo", Status: Idle}
+	s := Session{Pane: view, Panes: []Pane{view, own}, Lead: "v", Focus: "v"}
+	if !s.TmuxMixed() {
+		t.Fatal("not mixed")
+	}
+	for _, from := range []string{NameFocused, NameLead, NameFolder} {
+		if n := s.DisplayName(from); n != "daudo_demo" {
+			t.Errorf("%s: name %q, want the user's pane's", from, n)
+		}
+	}
+	s.Focus = "o"
+	s.Panes[1].Process, s.Panes[1].Title = "vim", "main.go"
+	if n := s.DisplayName(NameFocused); n != "main.go" {
+		t.Errorf("name %q, want the focused program's title", n)
+	}
+	// A tmux attach the user typed is a pane of theirs.
+	s.Panes[1] = Pane{ID: "o", Command: []string{"zsh"}, Process: "tmux", Title: "work", Dir: "/src/daudo_demo"}
+	if n := s.DisplayName(NameFocused); n != "work" {
+		t.Errorf("name %q, want the typed tmux's title", n)
+	}
+	s.Name = "mine"
+	if n := s.DisplayName(NameFocused); n != "mine" {
+		t.Errorf("name %q, want the chosen one", n)
+	}
+	only := Session{Pane: view, Panes: []Pane{view}, Lead: "v", Focus: "v"}
+	if only.TmuxMixed() {
+		t.Error("tmux alone taken as mixed")
+	}
+	if n := only.DisplayName(NameFocused); n != "CTO on MBA" {
+		t.Errorf("name %q, want the window's", n)
+	}
+}

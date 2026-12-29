@@ -635,8 +635,8 @@ func (a *App) tmuxHidden(h *host, s *proto.Session) bool {
 // sidebar (kerod's tmux.show starts it): one with a pane of its own too
 // stays in its project.
 func tmuxViewer(s *proto.Session) bool {
-	for _, p := range s.Panes {
-		if len(p.Command) < 2 || p.Command[1] != "__tmux" {
+	for i := range s.Panes {
+		if !s.Panes[i].TmuxView() {
 			return false
 		}
 	}

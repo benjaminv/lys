@@ -82,6 +82,11 @@ func (d *Daemon) sessionInfo(s *session) proto.Session {
 		info.Pane = info.Panes[i]
 		info.Lead = info.Panes[i].ID
 	}
+	// The tmux window's name, which tmux.show gave it, names it only while
+	// it shows nothing else: kept, it comes back once the session does.
+	if s.tmuxName != "" && s.name == s.tmuxName && info.TmuxMixed() {
+		info.Name = ""
+	}
 	info.Created, info.Restored = s.created, s.restored
 	return info
 }

@@ -498,16 +498,24 @@ func (s *Session) DisplayName(from string) string {
 	if s.Name != "" {
 		return s.Name
 	}
-	p := &s.Pane
+	p, panes := &s.Pane, s.Panes
+	// Beside panes of the user's own, the tmux windows shown name nothing.
+	own := s.ownPanes()
+	if own != nil {
+		panes = own
+		if i := Lead(own, s.Focus); i >= 0 {
+			p = &own[i]
+		}
+	}
 	switch from {
 	case NameFolder:
-		if len(s.Panes) > 0 {
-			p = &s.Panes[0]
+		if len(panes) > 0 {
+			p = &panes[0]
 		}
 		p = &Pane{Dir: p.Dir}
 	case NameLead:
 	default:
-		if f := s.FocusPane(); f != nil && f.Process != "" {
+		if f := s.FocusPane(); f != nil && f.Process != "" && (own == nil || !f.TmuxView()) {
 			p = f
 		}
 	}
@@ -531,6 +539,32 @@ func (s *Session) DisplayName(from string) string {
 		return DirName(p.Dir)
 	}
 	return "shell"
+}
+
+// TmuxView reports whether the pane shows a tmux window for the sidebar:
+// lysd's tmux.show starts it. A tmux attach the user typed is none.
+func (p *Pane) TmuxView() bool { return len(p.Command) > 1 && p.Command[1] == "__tmux" }
+
+// TmuxMixed reports whether the session shows tmux windows beside panes
+// of its own.
+func (s *Session) TmuxMixed() bool { return s.ownPanes() != nil }
+
+// ownPanes are the panes not showing a tmux window, when some do: nil
+// when none or all do.
+func (s *Session) ownPanes() []Pane {
+	var own []Pane
+	views := false
+	for _, p := range s.Panes {
+		if p.TmuxView() {
+			views = true
+		} else {
+			own = append(own, p)
+		}
+	}
+	if !views {
+		return nil
+	}
+	return own
 }
 
 func (s *Session) hasTerminal() bool {
