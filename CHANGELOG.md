@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.8
+
+- Renaming keeps reaching Claude when the terminal has its extended
+  keyboard mode on.
+
 ## 2.0.7
 
 - Renaming also reaches Claude when it shows a grey suggestion in its
