@@ -144,7 +144,8 @@ func (d *Daemon) call(c *controlConn, method string, raw json.RawMessage) (any, 
 		d.mu.Lock()
 		s := d.findSessionLocked(p.ID)
 		if s != nil {
-			s.name = strings.TrimSpace(p.Name)
+			// A chosen name, even the window's, no longer follows it.
+			s.name, s.tmuxName = strings.TrimSpace(p.Name), ""
 			s.agentNamed = false
 			if by := d.panes[p.By]; by != nil && s.name != "" {
 				by.mu.Lock()

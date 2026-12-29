@@ -529,7 +529,7 @@ func (s *Session) DisplayName(from string) string {
 	}
 	// A session of browsers alone goes by its page: beside a terminal,
 	// a browser names it no more than a shell does.
-	if p.Browser() && !s.hasTerminal() {
+	if p.Browser() && !hasTerminal(panes) {
 		return p.PaneName()
 	}
 	if p.Dir != "" {
@@ -567,9 +567,9 @@ func (s *Session) ownPanes() []Pane {
 	return own
 }
 
-func (s *Session) hasTerminal() bool {
-	for i := range s.Panes {
-		if !s.Panes[i].Browser() {
+func hasTerminal(panes []Pane) bool {
+	for i := range panes {
+		if !panes[i].Browser() {
 			return true
 		}
 	}

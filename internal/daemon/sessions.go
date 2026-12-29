@@ -114,7 +114,7 @@ func (d *Daemon) findSessionLocked(ref string) *session {
 	}
 	var found *session
 	for _, s := range d.sessions {
-		if strings.HasPrefix(s.id, ref) || s.name != "" && strings.EqualFold(s.name, ref) {
+		if n := s.shownName(); strings.HasPrefix(s.id, ref) || n != "" && strings.EqualFold(n, ref) {
 			if found != nil && found != s {
 				return nil
 			}
@@ -122,6 +122,26 @@ func (d *Daemon) findSessionLocked(ref string) *session {
 		}
 	}
 	return found
+}
+
+// shownName is the name the session shows (sessionInfo): the one tmux.show
+// gave it goes while a pane of its own is beside the window. d.mu is
+// held, no pane's.
+func (s *session) shownName() string {
+	if s.tmuxName == "" || s.name != s.tmuxName {
+		return s.name
+	}
+	views, own := false, false
+	for _, p := range s.panes {
+		p.mu.Lock()
+		v := p.info.TmuxView()
+		p.mu.Unlock()
+		views, own = views || v, own || !v
+	}
+	if views && own {
+		return ""
+	}
+	return s.name
 }
 
 func (d *Daemon) sessionOfLocked(p *pane) *session {

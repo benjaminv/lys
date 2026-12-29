@@ -298,9 +298,10 @@ func (d *Daemon) noteConversations() {
 	var all []seen
 	d.mu.Lock()
 	for _, s := range d.sessions {
+		name := s.shownName()
 		for _, p := range s.panes {
 			p.mu.Lock()
-			if c := paneConversation(p, s.project, s.name); c != nil {
+			if c := paneConversation(p, s.project, name); c != nil {
 				// When it last wrote: a conversation left at its prompt
 				// for a day ran a day ago.
 				all = append(all, seen{*c, min(max(p.info.Activity, p.info.Created), now)})

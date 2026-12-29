@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"testing"
 
 	"kero/internal/proto"
@@ -28,5 +29,32 @@ func TestSessionInfoTmuxName(t *testing.T) {
 	s.name, s.panes = "CTO on MBA", s.panes[:1]
 	if n := d.sessionInfo(s).Name; n != "CTO on MBA" {
 		t.Errorf("the user's pane closed: %q", n)
+	}
+}
+
+// Mixed, the session is known by the name it shows: a lookup by the
+// window's name misses it. Renamed by the user, even to the window's
+// name, the name is theirs and shows.
+func TestTmuxNameHiddenAndChosen(t *testing.T) {
+	d := testDaemon(t)
+	view := &pane{info: proto.Pane{ID: "v", Command: []string{"lys", "__tmux", "CTO", "1"}}}
+	own := &pane{info: proto.Pane{ID: "o", Shell: "zsh"}}
+	s := &session{id: "s1", name: "CTO on MBA", tmuxName: "CTO on MBA", panes: []*pane{view, own}}
+	d.mu.Lock()
+	d.sessions = append(d.sessions, s)
+	found := d.findSessionLocked("CTO on MBA")
+	d.mu.Unlock()
+	if found != nil {
+		t.Error("found by the hidden name")
+	}
+	if n := s.shownName(); n != "" {
+		t.Errorf("shown %q", n)
+	}
+	raw, _ := json.Marshal(proto.RenameParams{ID: "s1", Name: "CTO on MBA", By: "x"})
+	if _, err := d.call(nil, "rename", raw); err != nil {
+		t.Fatal(err)
+	}
+	if n := d.sessionInfo(s).Name; n != "CTO on MBA" || s.tmuxName != "" {
+		t.Errorf("chosen name %q, tmux name %q", n, s.tmuxName)
 	}
 }

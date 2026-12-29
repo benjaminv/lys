@@ -127,3 +127,16 @@ func TestDisplayNameTmuxMixed(t *testing.T) {
 		t.Errorf("name %q, want the window's", n)
 	}
 }
+
+// A tmux window beside a browser alone: the browser's page names it.
+func TestDisplayNameTmuxBrowser(t *testing.T) {
+	view := Pane{ID: "v", Command: []string{"lys", "__tmux", "CTO", "1"}, Process: "claude", Title: "✳ CTO"}
+	web := Pane{ID: "w", URL: "https://example.com/x", Title: "Example"}
+	s := Session{Pane: view, Panes: []Pane{view, web}, Lead: "v", Focus: "v"}
+	if !web.Browser() {
+		t.Skip("no browser pane by URL")
+	}
+	if n := s.DisplayName(NameFocused); n != "Example" {
+		t.Errorf("name %q, want the page's", n)
+	}
+}
