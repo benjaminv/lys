@@ -60,7 +60,7 @@ func (d *Daemon) stateLocked() proto.State {
 // sessionInfo describes a session; d.mu is held.
 func (d *Daemon) sessionInfo(s *session) proto.Session {
 	info := proto.Session{
-		ID: s.id, Project: s.project, Name: s.name, AgentNamed: s.agentNamed,
+		ID: s.id, Project: s.project, Name: s.shownName(), AgentNamed: s.agentNamed,
 		Layout: s.layout.Clone(), Focus: s.focus, Zoomed: s.zoomed, Worktree: s.worktree,
 		Panes: make([]proto.Pane, 0, len(s.panes)),
 	}
@@ -81,11 +81,6 @@ func (d *Daemon) sessionInfo(s *session) proto.Session {
 	if i := proto.Lead(info.Panes, s.focus); i >= 0 {
 		info.Pane = info.Panes[i]
 		info.Lead = info.Panes[i].ID
-	}
-	// The tmux window's name, which tmux.show gave it, names it only while
-	// it shows nothing else: kept, it comes back once the session does.
-	if s.tmuxName != "" && s.name == s.tmuxName && info.TmuxMixed() {
-		info.Name = ""
 	}
 	info.Created, info.Restored = s.created, s.restored
 	return info
@@ -124,9 +119,9 @@ func (d *Daemon) findSessionLocked(ref string) *session {
 	return found
 }
 
-// shownName is the name the session shows (sessionInfo): the one tmux.show
-// gave it goes while a pane of its own is beside the window. d.mu is
-// held, no pane's.
+// shownName is the name the session shows: the one tmux.show gave it goes
+// while a pane of its own is beside the window, and, kept, comes back once
+// the window is alone. d.mu is held, no pane's.
 func (s *session) shownName() string {
 	if s.tmuxName == "" || s.name != s.tmuxName {
 		return s.name
