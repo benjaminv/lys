@@ -433,3 +433,23 @@ func TestListTmuxKeepsTheLastWhenTmuxHangs(t *testing.T) {
 		t.Errorf("a server that does not answer: %+v %v", got, ok)
 	}
 }
+
+// A split from a pane showing tmux is tmux's, on the side asked; an
+// unknown side is refused before tmux runs.
+func TestTmuxWindowSplit(t *testing.T) {
+	tmux := tmuxServer(t)
+	pane := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main", "-x", "80", "-y", "24")
+	d := &Daemon{}
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "split", Direction: "right"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "split", Direction: "down"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := tmux("display-message", "-p", "-t", pane, "#{window_panes}"); got != "3" {
+		t.Errorf("panes after two splits = %q, want 3", got)
+	}
+	if err := d.tmuxWindow(proto.TmuxWindowParams{Pane: pane, Action: "split", Direction: "sideways"}); err == nil {
+		t.Error("an unknown side was taken")
+	}
+}

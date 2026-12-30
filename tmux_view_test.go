@@ -514,3 +514,49 @@ func TestSessionNameFollowsTmuxFocus(t *testing.T) {
 		t.Errorf("the user's own pane: %q", n)
 	}
 }
+
+// A window a pane of a project shows is listed once, in the tmux section,
+// saying where; a click on it goes to that pane and shows no second copy.
+// A window shown nowhere is shown on its own by a click.
+func TestTmuxShownInProjectGoesToPane(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.st.Projects = append(a.st.Projects, proto.Project{ID: "pr", Name: "repo", Dir: "/r"})
+	view := proto.Pane{ID: "vp", Tmux: "%3", Command: []string{"lys", "__tmux", "board", "1"}, Process: "claude", Agent: "claude", Progress: -1}
+	own := proto.Pane{ID: "op", Shell: "zsh", Dir: "/r", Progress: -1}
+	a.st.Sessions = append(a.st.Sessions, proto.Session{ID: "m", Project: "pr", Pane: own, Panes: []proto.Pane{view, own}, Focus: "op"})
+	var shown []string
+	a.tmuxShowFn = func(_ *host, w proto.TmuxWindow) { shown = append(shown, w.Pane) }
+	if pl := a.tmuxPlaces(h)["%3"]; pl == nil || pl.session != "m" || pl.pane != "vp" || pl.project != "repo" {
+		t.Fatalf("place of %%3 = %+v", pl)
+	}
+	if got := h.tmuxAddress(&view); got != "board:1" {
+		t.Errorf("address = %q", got)
+	}
+	tt := ui.NewTester(a.view, 1100, 700)
+	tt.Frame()
+	shot(t, tt, "tmux-shown-in")
+	if _, ok := tt.Find(locales.TmuxShownIn("repo")); !ok {
+		t.Fatalf("no %q mark: %q", locales.TmuxShownIn("repo"), tt.Texts())
+	}
+	tt.Click(locales.TmuxShownIn("repo"))
+	for range 3 {
+		tt.Frame()
+	}
+	if a.selected != "m" || a.focusOf(a.session("m")) != "vp" || len(shown) != 0 {
+		t.Errorf("click: selected %q, focus %q, shown on its own %q", a.selected, a.focusOf(a.session("m")), shown)
+	}
+	tt.Click("api")
+	tt.Frame()
+	if !slices.Equal(shown, []string{"%1"}) {
+		t.Errorf("a window shown nowhere: shown %q", shown)
+	}
+	// Shown on its own, never in the project's pane, even with it selected.
+	if p := a.tmuxShowParams(h, h.tmux[0]); p.Viewer != "" {
+		t.Errorf("a click would show it in the mixed session %q", p.Viewer)
+	}
+	a.st.Sessions = append(a.st.Sessions, proto.Session{ID: "v", Pane: view, Panes: []proto.Pane{{ID: "vp2", Tmux: "%2", Command: []string{"lys", "__tmux", "work", "2"}, Process: "tmux", Progress: -1}}})
+	a.selected = "v"
+	if p := a.tmuxShowParams(h, h.tmux[0]); p.Viewer != "v" {
+		t.Errorf("the view on its own is not reused: viewer %q", p.Viewer)
+	}
+}

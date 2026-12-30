@@ -819,7 +819,13 @@ func (a *App) paneRow(c *ui.Context, pal *palette, s *proto.Session, p *proto.Pa
 		if focused || p.Unread {
 			name.TextColor(pal.text)
 		}
-		if where != "" && where != label {
+		// A tmux window shown here: where in tmux, which the tmux section lists.
+		if addr := h.tmuxAddress(p); addr != "" {
+			ui.Row(c.Key("tmux-chip")).Height(16).Padding(0, 5).Radius(4).AlignItems(ui.Center).Shrink(3).MinWidth(24).MaxWidth(120).
+				Background(pal.accent.Alpha(0.12)).Children(func() {
+				ui.Text(c, "tmux "+addr).FontSize(11).FontWeight(500).TextColor(pal.accent).SingleLine().Ellipsis("…").MinWidth(0)
+			})
+		} else if where != "" && where != label {
 			ui.Text(c, where).FontSize(12).TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(3).MinWidth(24).MaxWidth(100)
 		}
 		ui.Spacer(c)

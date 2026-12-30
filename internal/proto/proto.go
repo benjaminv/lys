@@ -853,6 +853,8 @@ type (
 		Name   string `json:"name,omitempty"` // rename's name, move's session
 		Target string `json:"target,omitempty"`
 		Before bool   `json:"before,omitempty"`
+		// Direction is split's side of the pane: right, left, down or up.
+		Direction string `json:"direction,omitempty"`
 	}
 	// TmuxSessionParams act on a tmux session of the host's server:
 	// Action "rename" names it Name; "kill" ends it with its windows,

@@ -21,7 +21,12 @@ import (
 // tmuxGroups shows the host's tmux sessions and their windows.
 // The sessions the user hid fold under a line of their count.
 func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
-	shown := a.tmuxShown(h)
+	// A row is selected only while the window is shown on its own: one a
+	// pane of a project shows says where instead (tmuxPlaces).
+	shown := ""
+	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h && a.tmuxHidden(h, s) {
+		shown = a.tmuxShown(h)
+	}
 	// A window its host never lists in its new session, as one closed
 	// meanwhile, is not followed later, when another click showed another.
 	if a.tmuxFollow != "" && time.Since(a.tmuxFollowAt) > tmuxFollowFor {
@@ -43,6 +48,9 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 	var hidden [][]proto.TmuxWindow
 	groups := a.tmuxGroupsOf(h)
 	many := len(groups) > 1
+	if len(groups) > 0 {
+		tmuxDivider(c, pal, h, *gi == 0)
+	}
 	for _, g := range groups {
 		if a.prefs.TmuxHidden[h.name+":"+g[0].Session] {
 			hidden = append(hidden, g)
@@ -158,6 +166,7 @@ func (a *App) tmuxGroup(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWin
 
 func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.TmuxWindow, shown string, many bool, top, inset float32, key string, n *int) {
 	session := ws[0].Session
+	places := a.tmuxPlaces(h)
 	collapsed := a.prefs.Collapsed[key]
 	hdr := ui.Row(c.Key("tmux-"+key)).Height(28).Margin(top, 0, 3, 0).Padding(0, 6, 0, inset).Gap(6).AlignItems(ui.Center).Radius(6)
 	hovered := hdr.Hovered() && a.tmuxMv.session == "" && a.tmuxMv.pane == ""
@@ -281,7 +290,7 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 		return
 	}
 	for _, w := range ws {
-		a.tmuxRow(c, pal, h, w, w.Pane == shown, n)
+		a.tmuxRow(c, pal, h, w, w.Pane == shown, places[w.Pane], n)
 	}
 }
 
@@ -321,7 +330,7 @@ func (a *App) tmuxSessionKilled(h *host, session string, viewers []string) {
 	}
 }
 
-func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, selected bool, n *int) {
+func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, selected bool, place *tmuxPlace, n *int) {
 	// Numbered as sessions are, for ⌘1–9 (sideItems).
 	*n++
 	index := *n
@@ -386,7 +395,19 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		a.defer_(func() { a.placeTmuxWindow(h, pane, target, before) })
 	}
 	if row.Clicked() && !selected && !renaming {
-		a.showTmux(h, w)
+		if place != nil {
+			// Shown in a pane already: the click goes there, no second copy.
+			sid, pid := place.session, place.pane
+			a.defer_(func() {
+				if s := a.session(sid); s != nil && s.PaneByID(pid) != nil {
+					a.setFocus(s, pid)
+					a.selectSession(sid)
+					a.focusPane(pid)
+				}
+			})
+		} else {
+			a.showTmux(h, w)
+		}
 	}
 	if row.DoubleClicked() {
 		a.tmuxRenaming, a.renameBuf, a.renameFrames = keyOf(), tmuxName(w), 0
@@ -493,11 +514,18 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 					ui.Spacer(c)
 					status()
 				})
-				ui.Text(c, dirName(h.shortDir(w.Dir))).FontSize(12).TextColor(pal.textFaint).SingleLine().Ellipsis("…").MinWidth(0)
+				if place != nil {
+					ui.Text(c, locales.TmuxShownIn(place.project)).FontSize(12).TextColor(pal.accent).SingleLine().Ellipsis("…").MinWidth(0)
+				} else {
+					ui.Text(c, dirName(h.shortDir(w.Dir))).FontSize(12).TextColor(pal.textFaint).SingleLine().Ellipsis("…").MinWidth(0)
+				}
 			})
 			return
 		}
 		name()
+		if place != nil {
+			ui.Text(c, locales.TmuxShownIn(place.project)).FontSize(12).TextColor(pal.accent).SingleLine().Ellipsis("…").Shrink(3).MinWidth(24).MaxWidth(110)
+		}
 		ui.Spacer(c)
 		status()
 	})
@@ -539,10 +567,7 @@ func (a *App) showTmux(h *host, w proto.TmuxWindow) {
 			}
 		})
 	})
-	p := proto.TmuxShowParams{Session: w.Session, Index: w.Index, Pane: w.Pane, Name: tmuxName(w), Dir: w.Dir, Bar: tmuxBar(h)}
-	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h {
-		p.Viewer, p.Project = s.ID, s.Project
-	}
+	p := a.tmuxShowParams(h, w)
 	go func() {
 		var s proto.Session
 		err := cl.Call("tmux.show", p, &s)
@@ -760,7 +785,7 @@ func tmuxName(w proto.TmuxWindow) string {
 // tmuxWindowName is the name the sidebar gives the tmux window a pane
 // shows, "" for a pane showing none or one not listed.
 func (h *host) tmuxWindowName(p *proto.Pane) string {
-	if h == nil || p == nil || p.Tmux == "" || !p.TmuxView() {
+	if h == nil || p == nil || p.Tmux == "" {
 		return ""
 	}
 	for _, w := range h.tmux {
@@ -781,4 +806,77 @@ func (a *App) sessionName(s *proto.Session) string {
 		}
 	}
 	return s.DisplayName(a.set.SessionName)
+}
+
+// tmuxPlace is where a pane of a project shows a tmux window.
+type tmuxPlace struct {
+	session, pane, project string
+}
+
+// tmuxPlaces are the tmux windows (by their tmux pane) that panes of the
+// host's projects show, by the user's drag, split or typed tmux: a view
+// on its own, which the tmux row itself stands for, is none.
+func (a *App) tmuxPlaces(h *host) map[string]*tmuxPlace {
+	places := map[string]*tmuxPlace{}
+	for i := range a.st.Sessions {
+		s := &a.st.Sessions[i]
+		if a.hostOf(s.ID) != h || a.tmuxHidden(h, s) {
+			continue
+		}
+		name := ""
+		if pr := a.project(s.Project); pr != nil {
+			name = pr.Name
+		}
+		for _, p := range s.Panes {
+			if p.Tmux == "" {
+				continue
+			}
+			// The selected session's, of several.
+			if old := places[p.Tmux]; old == nil || s.ID == a.selected {
+				places[p.Tmux] = &tmuxPlace{session: s.ID, pane: p.ID, project: name}
+			}
+		}
+	}
+	return places
+}
+
+// tmuxDivider heads a host's tmux sessions, apart from its projects.
+func tmuxDivider(c *ui.Context, pal *palette, h *host, first bool) {
+	top := float32(16)
+	if first {
+		top = 2
+	}
+	inset := float32(rowInset)
+	if pal.dark {
+		inset++
+	}
+	ui.Row(c.Key("tmux-divider-"+h.name)).Height(18).Margin(top, 0, 0, 0).Padding(0, 6, 0, inset).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "tmux").FontSize(11).FontWeight(600).TextColor(pal.textFaint).SingleLine().Shrink(0)
+		ui.Box(c).Height(1).Grow(1).Background(pal.textFaint.Alpha(0.25))
+	})
+}
+
+// tmuxAddress is the tmux window a pane shows, as "session:index", ""
+// for none or one not listed.
+func (h *host) tmuxAddress(p *proto.Pane) string {
+	if h == nil || p == nil || p.Tmux == "" {
+		return ""
+	}
+	for _, w := range h.tmux {
+		if w.Pane == p.Tmux {
+			return w.Session + ":" + itoa(w.Index)
+		}
+	}
+	return ""
+}
+
+// tmuxShowParams asks kerod to show w on its own: in the view on its own
+// the user looks at, never in a pane of a project, which a click leaves
+// as it is.
+func (a *App) tmuxShowParams(h *host, w proto.TmuxWindow) proto.TmuxShowParams {
+	p := proto.TmuxShowParams{Session: w.Session, Index: w.Index, Pane: w.Pane, Name: tmuxName(w), Dir: w.Dir, Bar: tmuxBar(h)}
+	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h && tmuxViewer(s) {
+		p.Viewer, p.Project = s.ID, s.Project
+	}
+	return p
 }

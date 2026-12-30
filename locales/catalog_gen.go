@@ -1110,33 +1110,33 @@ func (msgs Messages) TmuxNewWindow() string {
 	return Catalog.Format(msgs.locale, "tmuxNewWindow", nil)
 }
 
-// TmuxCloseWindow says "Close Window"
+// TmuxCloseWindow says "Kill Window…"
 // in the language the app shows.
 func TmuxCloseWindow() string { return In(i18n.Locale()).TmuxCloseWindow() }
 
-// TmuxCloseWindow says "Close Window"
+// TmuxCloseWindow says "Kill Window…"
 // in the language of msgs.
 func (msgs Messages) TmuxCloseWindow() string {
 	return Catalog.Format(msgs.locale, "tmuxCloseWindow", nil)
 }
 
-// TmuxCloseWindowDetail says "{process} runs in it, in tmux. Closing the window ends it."
+// TmuxCloseWindowDetail says "{process} runs in it, in tmux. Killing the window ends it."
 // in the language the app shows.
 func TmuxCloseWindowDetail(process string) string {
 	return In(i18n.Locale()).TmuxCloseWindowDetail(process)
 }
 
-// TmuxCloseWindowDetail says "{process} runs in it, in tmux. Closing the window ends it."
+// TmuxCloseWindowDetail says "{process} runs in it, in tmux. Killing the window ends it."
 // in the language of msgs.
 func (msgs Messages) TmuxCloseWindowDetail(process string) string {
 	return Catalog.Format(msgs.locale, "tmuxCloseWindowDetail", map[string]any{"process": process})
 }
 
-// TmuxCloseWindowPanes says "{count, plural, one {# pane runs in it, in tmux. Closing the window ends it.} other {# panes run in it, in tmux. Clos…"
+// TmuxCloseWindowPanes says "{count, plural, one {# pane runs in it, in tmux. Killing the window ends it.} other {# panes run in it, in tmux. Kill…"
 // in the language the app shows.
 func TmuxCloseWindowPanes(count int) string { return In(i18n.Locale()).TmuxCloseWindowPanes(count) }
 
-// TmuxCloseWindowPanes says "{count, plural, one {# pane runs in it, in tmux. Closing the window ends it.} other {# panes run in it, in tmux. Clos…"
+// TmuxCloseWindowPanes says "{count, plural, one {# pane runs in it, in tmux. Killing the window ends it.} other {# panes run in it, in tmux. Kill…"
 // in the language of msgs.
 func (msgs Messages) TmuxCloseWindowPanes(count int) string {
 	return Catalog.Format(msgs.locale, "tmuxCloseWindowPanes", map[string]any{"count": count})
@@ -1468,6 +1468,26 @@ func TmuxKillSessionDetail(count int) string { return In(i18n.Locale()).TmuxKill
 // in the language of msgs.
 func (msgs Messages) TmuxKillSessionDetail(count int) string {
 	return Catalog.Format(msgs.locale, "tmuxKillSessionDetail", map[string]any{"count": count})
+}
+
+// TmuxShownIn says "in {project}"
+// in the language the app shows.
+func TmuxShownIn(project string) string { return In(i18n.Locale()).TmuxShownIn(project) }
+
+// TmuxShownIn says "in {project}"
+// in the language of msgs.
+func (msgs Messages) TmuxShownIn(project string) string {
+	return Catalog.Format(msgs.locale, "tmuxShownIn", map[string]any{"project": project})
+}
+
+// TmuxStopShowing says "Stop showing: the tmux window keeps running"
+// in the language the app shows.
+func TmuxStopShowing() string { return In(i18n.Locale()).TmuxStopShowing() }
+
+// TmuxStopShowing says "Stop showing: the tmux window keeps running"
+// in the language of msgs.
+func (msgs Messages) TmuxStopShowing() string {
+	return Catalog.Format(msgs.locale, "tmuxStopShowing", nil)
 }
 
 // SidebarHiddenTmux says "{count, plural, one {# hidden tmux session} other {# hidden tmux sessions}}"

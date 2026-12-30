@@ -90,9 +90,9 @@ func (a *App) run(id string, args map[string]string) {
 			a.run("session.new", args)
 			return
 		}
-		a.splitPane(s, "", "right")
+		a.splitPane(s, "", "right", false)
 	case "pane.split.down":
-		a.splitPane(s, "", "down")
+		a.splitPane(s, "", "down", false)
 	case "pane.browser":
 		a.openBrowser(args["url"])
 	case "browser.address":

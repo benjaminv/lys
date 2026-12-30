@@ -228,8 +228,23 @@ func (d *Daemon) tmuxWindow(p proto.TmuxWindowParams) error {
 			side = "-b"
 		}
 		args = []string{"move-window", "-d", side, "-s", src, "-t", dst}
+	case "split":
+		// In tmux, as ctrl+b % or " does: every client of the window sees it.
+		args = []string{"split-window", "-t", p.Pane, "-c", "#{pane_current_path}"}
+		switch p.Direction {
+		case "", "right":
+			args = append(args, "-h")
+		case "left":
+			args = append(args, "-h", "-b")
+		case "down":
+			args = append(args, "-v")
+		case "up":
+			args = append(args, "-v", "-b")
+		default:
+			return fmt.Errorf("tmux.window: no direction %q", p.Direction)
+		}
 	default:
-		return fmt.Errorf("tmux.window: no action %q (rename, close, move, place)", p.Action)
+		return fmt.Errorf("tmux.window: no action %q (rename, close, move, place, split)", p.Action)
 	}
 	if p.Action == "move" || p.Action == "place" {
 		before := tmuxCurrentWindows(bin)
@@ -508,7 +523,9 @@ func (d *Daemon) tmuxViewer(viewer string) (proto.Session, *pane, tmuxView, bool
 			if s.id == viewer {
 				return d.sessionInfo(s), pn, v, true
 			}
-			if found == nil && ours {
+			// Else a view of the window on its own: never a tmux pane
+			// beside the user's own, which a click leaves where it is.
+			if found == nil && ours && onlyViews(s) {
 				found, foundPane, view = s, pn, v
 			}
 		}

@@ -627,8 +627,9 @@ func (a *App) paneControls(c *ui.Context, pal *palette, s *proto.Session, p *pro
 		if !show {
 			return
 		}
-		iconButton(c, "split-r", splitRightIcon, a.tip(locales.ActionSplitRight(), "pane.split.right"), pal, func() { a.splitPane(s, p.ID, "right") })
-		iconButton(c, "split-d", splitDownIcon, a.tip(locales.ActionSplitDown(), "pane.split.down"), pal, func() { a.splitPane(s, p.ID, "down") })
+		own := c.Modifiers()&ui.Alt != 0
+		iconButton(c, "split-r", splitRightIcon, a.tip(locales.ActionSplitRight(), "pane.split.right"), pal, func() { a.splitPane(s, p.ID, "right", own) })
+		iconButton(c, "split-d", splitDownIcon, a.tip(locales.ActionSplitDown(), "pane.split.down"), pal, func() { a.splitPane(s, p.ID, "down", own) })
 		if multi {
 			sid, pid := s.ID, p.ID
 			zoom := func() { a.defer_(func() { a.zoomPane(a.session(sid), pid) }) }
@@ -637,7 +638,11 @@ func (a *App) paneControls(c *ui.Context, pal *palette, s *proto.Session, p *pro
 			} else {
 				iconButton(c, "zoom", zoomIcon, a.tip(locales.ActionZoomPane(), "pane.zoom"), pal, zoom)
 			}
-			iconButton(c, "close", closeIcon, a.tip(locales.PaneClose(), "pane.close"), pal, func() { a.defer_(func() { a.closePane(a.session(sid), pid, true) }) })
+			closeTip := locales.PaneClose()
+			if p.Tmux != "" {
+				closeTip = locales.TmuxStopShowing()
+			}
+			iconButton(c, "close", closeIcon, a.tip(closeTip, "pane.close"), pal, func() { a.defer_(func() { a.closePane(a.session(sid), pid, true) }) })
 		}
 	})
 }
@@ -780,12 +785,23 @@ func (a *App) paneTerminal(c *ui.Context, pal *palette, s *proto.Session, p *pro
 
 // --- pane actions ---
 
-func (a *App) splitPane(s *proto.Session, at, direction string) {
+func (a *App) splitPane(s *proto.Session, at, direction string, own bool) {
 	if s == nil {
 		return
 	}
 	if at == "" {
 		at = a.focusOf(s)
+	}
+	// A pane showing a tmux window splits in tmux, as ctrl+b % does; own
+	// (Option held) asks for a pane of Lys's beside it instead.
+	if p := s.PaneByID(at); p != nil && p.Tmux != "" && !own {
+		h := a.hostOf(s.ID)
+		a.callOn(h, "tmux.window", proto.TmuxWindowParams{Pane: p.Tmux, Action: "split", Direction: direction}, func(err error) {
+			if err != nil {
+				a.toast(err.Error())
+			}
+		})
+		return
 	}
 	a.split(s, proto.CreateParams{Split: at, Direction: direction})
 }
@@ -861,7 +877,8 @@ func (a *App) closePane(s *proto.Session, pane string, ask bool) {
 	if p == nil {
 		return
 	}
-	if ask && a.set.ConfirmClose && p.Status != proto.Exited && p.Process != "" {
+	// A pane showing tmux only stops showing it: the window runs on.
+	if ask && a.set.ConfirmClose && p.Status != proto.Exited && p.Process != "" && p.Tmux == "" {
 		sid := s.ID
 		a.confirm = &confirmation{
 			open:    true,
