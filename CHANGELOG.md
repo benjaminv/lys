@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.10
+
+- A session that shows a tmux window beside panes of your own takes the
+  name of the pane you are in, as other sessions do: the window's name
+  while you are in the window. The window's pane is listed by that name.
+- A pane split from a tmux window starts in the window's folder, and the
+  session moves to that folder's project.
+
 ## 2.0.9
 
 - A session that shows a tmux window beside a pane of your own is named
