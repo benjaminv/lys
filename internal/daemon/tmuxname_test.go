@@ -32,8 +32,8 @@ func TestSessionInfoTmuxName(t *testing.T) {
 	}
 }
 
-// Mixed, the session is known by the name it shows: a lookup by the
-// window's name misses it. Renamed by the user, even to the window's
+// Mixed, the session shows no name of the window's, yet a lookup by it
+// still finds the session. Renamed by the user, even to the window's
 // name, the name is theirs and shows.
 func TestTmuxNameHiddenAndChosen(t *testing.T) {
 	d := testDaemon(t)
@@ -44,8 +44,8 @@ func TestTmuxNameHiddenAndChosen(t *testing.T) {
 	d.sessions = append(d.sessions, s)
 	found := d.findSessionLocked("CTO on MBA")
 	d.mu.Unlock()
-	if found != nil {
-		t.Error("found by the hidden name")
+	if found != s {
+		t.Error("not found by the window's name")
 	}
 	if n := s.shownName(); n != "" {
 		t.Errorf("shown %q", n)

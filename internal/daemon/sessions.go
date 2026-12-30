@@ -109,7 +109,9 @@ func (d *Daemon) findSessionLocked(ref string) *session {
 	}
 	var found *session
 	for _, s := range d.sessions {
-		if n := s.shownName(); strings.HasPrefix(s.id, ref) || n != "" && strings.EqualFold(n, ref) {
+		n := s.shownName()
+		// A window's name, hidden beside panes of the session's own, still finds it.
+		if strings.HasPrefix(s.id, ref) || n != "" && strings.EqualFold(n, ref) || s.tmuxName != "" && s.name == s.tmuxName && strings.EqualFold(s.tmuxName, ref) {
 			if found != nil && found != s {
 				return nil
 			}
@@ -137,6 +139,20 @@ func (s *session) shownName() string {
 		return ""
 	}
 	return s.name
+}
+
+// onlyViews reports whether every pane of s shows a tmux window; d.mu is
+// held, no pane's.
+func onlyViews(s *session) bool {
+	for _, p := range s.panes {
+		p.mu.Lock()
+		v := p.info.TmuxView()
+		p.mu.Unlock()
+		if !v {
+			return false
+		}
+	}
+	return len(s.panes) > 0
 }
 
 func (d *Daemon) sessionOfLocked(p *pane) *session {
@@ -393,6 +409,11 @@ func (d *Daemon) split(p proto.CreateParams) (proto.Session, error) {
 	// as its shell changes directory and the clients resize it.
 	at.mu.Lock()
 	dir := at.info.Dir
+	// A tmux window's folder, not the one its view started in.
+	view := at.info.TmuxView()
+	if view {
+		dir = at.info.WorkDir()
+	}
 	if p.Cols == 0 {
 		// Half of the pane split, as a start: the view sets the size.
 		p.Cols, p.Rows = at.info.Cols, at.info.Rows
@@ -438,6 +459,14 @@ func (d *Daemon) split(p proto.CreateParams) (proto.Session, error) {
 		s.layout = &proto.Layout{Pane: s.panes[0].info.ID}
 	}
 	s.layout = s.layout.Split(atID, pn.info.ID, p.Direction, p.Ratio)
+	pn.mu.Lock()
+	ownPane := !pn.info.TmuxView()
+	pn.mu.Unlock()
+	if view && ownPane && onlyViews(s) {
+		// tmux.show put the view in any project: its first own pane
+		// shows it in the sidebar, in the project of that pane's folder.
+		s.project = d.projectFor("", dir)
+	}
 	s.panes = append(s.panes, pn)
 	if !p.KeepFocus {
 		s.focus = pn.info.ID
