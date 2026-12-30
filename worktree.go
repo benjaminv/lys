@@ -92,7 +92,7 @@ func (a *App) askCloseWorktree(id string) {
 	if s == nil || cl == nil {
 		return
 	}
-	name := s.DisplayName(a.set.SessionName)
+	name := a.sessionName(s)
 	go func() {
 		var wc proto.WorktreeCheck
 		err := cl.Call("worktree.check", proto.IDParams{ID: id}, &wc)

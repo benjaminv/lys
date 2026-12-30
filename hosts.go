@@ -616,7 +616,7 @@ func (a *App) remoteControl(h *host) bool {
 // a notification and the window's title say it, so that a host cannot
 // pass for this machine.
 func (a *App) hostedName(s *proto.Session) string {
-	name := s.DisplayName(a.set.SessionName)
+	name := a.sessionName(s)
 	if h := a.hostOf(s.ID); h.remote() {
 		return name + " · " + h.name
 	}

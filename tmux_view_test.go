@@ -483,3 +483,34 @@ func TestHostNeedsCountsOnce(t *testing.T) {
 		t.Errorf("needs %d, want 1", n)
 	}
 }
+
+// Beside a pane of the user's own, a tmux window names the session and
+// its pane's row while the user is in it, as a focused program does.
+func TestSessionNameFollowsTmuxFocus(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	view := proto.Pane{ID: "v", Command: []string{"lys", "__tmux", "board", "1"}, Tmux: "%3", Process: "claude", Agent: "claude"}
+	own := proto.Pane{ID: "o", Shell: "bash", Dir: "/src/tracker"}
+	s := &proto.Session{ID: "s", Panes: []proto.Pane{view, own}, Focus: "v"}
+	if n := a.sessionName(s); n != "cto" {
+		t.Errorf("in the window: %q, want cto", n)
+	}
+	if n := h.tmuxWindowName(&s.Panes[0]); n != "cto" {
+		t.Errorf("the window's row: %q", n)
+	}
+	s.Focus = "o"
+	if n := a.sessionName(s); n != "tracker" {
+		t.Errorf("in the shell: %q, want its folder", n)
+	}
+	s.Focus, s.Name = "v", "mine"
+	if n := a.sessionName(s); n != "mine" {
+		t.Errorf("chosen: %q", n)
+	}
+	s.Name = ""
+	a.set.SessionName = proto.NameLead
+	if n := a.sessionName(s); n != "tracker" {
+		t.Errorf("named by the lead: %q", n)
+	}
+	if n := h.tmuxWindowName(&s.Panes[1]); n != "" {
+		t.Errorf("the user's own pane: %q", n)
+	}
+}

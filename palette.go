@@ -180,7 +180,7 @@ func (a *App) paletteItems() []paletteItem {
 			if h.remote() {
 				detail = h.name + " · " + detail
 			}
-			items = append(items, paletteItem{session: s, title: s.DisplayName(a.set.SessionName), detail: detail + " · " + h.shortDir(s.WorkDir()),
+			items = append(items, paletteItem{session: s, title: a.sessionName(s), detail: detail + " · " + h.shortDir(s.WorkDir()),
 				run: func() { delete(a.prefs.Collapsed, s.Project); a.selectSession(id) }})
 		}
 	}

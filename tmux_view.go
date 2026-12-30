@@ -756,3 +756,29 @@ func tmuxName(w proto.TmuxWindow) string {
 	}
 	return w.Session
 }
+
+// tmuxWindowName is the name the sidebar gives the tmux window a pane
+// shows, "" for a pane showing none or one not listed.
+func (h *host) tmuxWindowName(p *proto.Pane) string {
+	if h == nil || p == nil || p.Tmux == "" || !p.TmuxView() {
+		return ""
+	}
+	for _, w := range h.tmux {
+		if w.Pane == p.Tmux {
+			return tmuxName(w)
+		}
+	}
+	return ""
+}
+
+// sessionName is the name a session shows: beside panes of its own, a
+// tmux window names it while the user is in it, as a focused program
+// does.
+func (a *App) sessionName(s *proto.Session) string {
+	if s.Name == "" && s.TmuxMixed() && (a.set.SessionName == "" || a.set.SessionName == proto.NameFocused) {
+		if n := a.hostOf(s.ID).tmuxWindowName(s.FocusPane()); n != "" {
+			return n
+		}
+	}
+	return s.DisplayName(a.set.SessionName)
+}

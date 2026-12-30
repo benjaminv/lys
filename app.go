@@ -355,7 +355,7 @@ func (a *App) event(h *host, cl *client.Client, m proto.Message) {
 		}
 		title := n.Title
 		if title == "" {
-			title = s.DisplayName(a.set.SessionName)
+			title = a.sessionName(s)
 		}
 		// A program on another machine says what it likes: the host's
 		// name says where it is.
@@ -1538,7 +1538,7 @@ func (a *App) closeSession(id string, ask bool) {
 	}
 	// A view of a tmux window ends tmux's client, not what runs in tmux.
 	if ask && a.set.ConfirmClose && busy(s) && !a.tmuxHidden(a.hostOf(id), s) {
-		name := s.DisplayName(a.set.SessionName)
+		name := a.sessionName(s)
 		a.confirm = &confirmation{
 			open:    true,
 			title:   locales.ConfirmCloseTitle(name),
@@ -1605,14 +1605,14 @@ func (a *App) startRename(id string) {
 	if s == nil {
 		return
 	}
-	a.renaming, a.renamingProject, a.renameBuf, a.renameFrames = id, "", s.DisplayName(a.set.SessionName), 0
+	a.renaming, a.renamingProject, a.renameBuf, a.renameFrames = id, "", a.sessionName(s), 0
 }
 
 func (a *App) commitRename() {
 	id, name := a.renaming, strings.TrimSpace(a.renameBuf)
 	a.renaming = ""
 	s := a.session(id)
-	if s == nil || name == s.DisplayName(a.set.SessionName) {
+	if s == nil || name == a.sessionName(s) {
 		a.focusTerminal()
 		return
 	}
