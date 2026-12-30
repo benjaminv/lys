@@ -247,27 +247,30 @@ func (a *App) renameHostPrefs(from, to string) {
 // placeTmuxWindow moves the window of pane before or after the window of
 // target, following it on screen as tmux moves the client showing it.
 func (a *App) placeTmuxWindow(h *host, pane, target string, before bool) {
-	onScreen := a.tmuxShown(h) == pane
-	to := ""
+	to, from := "", ""
 	for _, w := range h.tmux {
 		if w.Pane == target {
 			to = w.Session
 		}
+		if w.Pane == pane {
+			from = w.Session
+		}
 	}
+	onScreen := a.tmuxFollowFor(h, pane, from != to)
 	a.callOn(h, "tmux.window", proto.TmuxWindowParams{Pane: pane, Action: "place", Target: target, Before: before}, func(err error) {
 		if err != nil {
 			a.toast(err.Error())
 			return
 		}
-		if onScreen && to != "" {
-			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+to, time.Now()
+		if onScreen != "" && to != "" {
+			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+to+"\x00"+onScreen, time.Now()
 		}
 	})
 }
 
 // moveTmuxWindow moves the window of pane to the end of a session.
 func (a *App) moveTmuxWindow(h *host, pane, session string) {
-	onScreen := a.tmuxShown(h) == pane
+	onScreen := a.tmuxFollowFor(h, pane, true)
 	a.callOn(h, "tmux.window", proto.TmuxWindowParams{Pane: pane, Action: "move", Name: session}, func(err error) {
 		if err != nil {
 			a.toast(err.Error())
@@ -275,8 +278,8 @@ func (a *App) moveTmuxWindow(h *host, pane, session string) {
 		}
 		// tmux moves the client that showed it to another window: it
 		// follows the window.
-		if onScreen {
-			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+session, time.Now()
+		if onScreen != "" {
+			a.tmuxFollow, a.tmuxFollowAt = h.name+"\x00"+pane+"\x00"+session+"\x00"+onScreen, time.Now()
 		}
 	})
 }
@@ -297,4 +300,21 @@ func tmuxLine(c *ui.Context, pal *palette, top bool) {
 	} else {
 		l.Bottom(-2)
 	}
+}
+
+// tmuxFollowFor tells how the window of pane is followed once tmux moved
+// it: "-" when it is shown on its own and looked at, the id of the pane of
+// a project that shows it when away is true (it leaves its session, whose
+// client moves on to another window), else "".
+func (a *App) tmuxFollowFor(h *host, pane string, away bool) string {
+	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h && a.tmuxHidden(h, s) {
+		if a.tmuxShown(h) == pane {
+			return "-"
+		}
+		return ""
+	}
+	if pl := a.tmuxPlaces(h)[pane]; pl != nil && away {
+		return pl.pane
+	}
+	return ""
 }

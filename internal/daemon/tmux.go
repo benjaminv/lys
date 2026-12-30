@@ -214,6 +214,7 @@ func (s *pane) followTmux(member int, now time.Time) {
 			s.looked = false
 		}
 		s.tmux = v
+		s.tmuxSeen = true
 	}()
 }
 

@@ -51,6 +51,11 @@ func (d *Daemon) tmuxShow(p proto.TmuxShowParams) (proto.Session, error) {
 		pn.mu.Unlock()
 		d.tmuxRename(sess.ID, "", name)
 		d.save()
+		d.mu.Lock()
+		if s := d.findSessionLocked(sess.ID); s != nil {
+			sess = d.sessionInfo(s)
+		}
+		d.mu.Unlock()
 		return sess, nil
 	}
 	if p.New {
@@ -92,7 +97,12 @@ func (d *Daemon) tmuxShow(p proto.TmuxShowParams) (proto.Session, error) {
 		}
 		d.mu.Unlock()
 	}
-	s, err := d.create(proto.CreateParams{Project: project, Name: name, Dir: p.Dir, Command: d.tmuxCommand(p, p.New)})
+	if p.New {
+		// The user's, unnamed: its name follows the window its pane shows,
+		// and the shell it leaves after a detach.
+		return d.create(proto.CreateParams{Project: project, Dir: p.Dir, Command: d.tmuxCommand(p, true)})
+	}
+	s, err := d.create(proto.CreateParams{Project: project, Name: name, Dir: p.Dir, Command: d.tmuxCommand(p, false)})
 	if err != nil {
 		return proto.Session{}, err
 	}
@@ -117,7 +127,7 @@ func (d *Daemon) idleTmuxViews(viewer string) []string {
 			cmd := pn.info.Command
 			young := now.Sub(time.UnixMilli(pn.info.Created)) < tmuxViewGrace && pn.info.Status != proto.Exited
 			pn.mu.Unlock()
-			if client || len(cmd) < 2 || cmd[1] != "__tmux" || pn.info.TmuxPlaced() || young && s.id != viewer {
+			if client || len(cmd) < 2 || cmd[1] != "__tmux" || (&proto.Pane{Command: cmd}).TmuxPlaced() || young && s.id != viewer {
 				view = false
 				break
 			}
@@ -534,10 +544,6 @@ func tmuxSessionName(name string) string {
 	return name
 }
 
-// tmuxViewer returns a session whose pane is a client of State.Tmux's
-// server, and what it shows: viewer's, whatever started its client; else
-// the first one tmux.show started (lys __tmux). A client the user started
-// by hand in another session is left where it is.
 // tmuxPane is the pane id and the client of State.Tmux's server it runs.
 func (d *Daemon) tmuxPane(id string) (proto.Session, *pane, tmuxView, bool) {
 	d.mu.Lock()
@@ -555,6 +561,10 @@ func (d *Daemon) tmuxPane(id string) (proto.Session, *pane, tmuxView, bool) {
 	return d.sessionInfo(d.sessionOfLocked(pn)), pn, v, true
 }
 
+// tmuxViewer returns a view of windows on their own (a session whose
+// panes all show tmux, none placed) and what its client shows: viewer's,
+// whatever started its client; else the first one tmux.show started.
+// A client in a session of the user's is left where it is.
 func (d *Daemon) tmuxViewer(viewer string) (proto.Session, *pane, tmuxView, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -572,7 +582,9 @@ func (d *Daemon) tmuxViewer(viewer string) (proto.Session, *pane, tmuxView, bool
 			if !ok || !slices.Equal(v.socket, hostTmux()) || v.tty == "" {
 				continue
 			}
-			if s.id == viewer {
+			// The viewer's own, while it is a view of windows on their own:
+			// a pane of the user's beside it stays as it is.
+			if s.id == viewer && onlyViews(s) {
 				return d.sessionInfo(s), pn, v, true
 			}
 			// Else a view of the window on its own: never a tmux pane

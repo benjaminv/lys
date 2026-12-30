@@ -1531,6 +1531,20 @@ func busy(s *proto.Session) bool {
 	return s.Status != proto.Exited && s.Process != ""
 }
 
+// onlyTmuxRuns reports whether what runs in the session runs in tmux:
+// closing it only stops showing it.
+func onlyTmuxRuns(s *proto.Session) bool {
+	tmux := false
+	for _, p := range s.Panes {
+		if p.Tmux != "" {
+			tmux = true
+		} else if p.Status != proto.Exited && p.Process != "" {
+			return false
+		}
+	}
+	return tmux
+}
+
 func (a *App) closeSession(id string, ask bool) {
 	s := a.session(id)
 	if s == nil {
@@ -1541,7 +1555,7 @@ func (a *App) closeSession(id string, ask bool) {
 		return
 	}
 	// A view of a tmux window ends tmux's client, not what runs in tmux.
-	if ask && a.set.ConfirmClose && busy(s) && !a.tmuxHidden(a.hostOf(id), s) {
+	if ask && a.set.ConfirmClose && busy(s) && !a.tmuxHidden(a.hostOf(id), s) && !onlyTmuxRuns(s) {
 		name := a.sessionName(s)
 		a.confirm = &confirmation{
 			open:    true,

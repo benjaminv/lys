@@ -53,6 +53,8 @@ type pane struct {
 	claimer  *attachment
 	stamp    uint64
 	shellPID int
+	// tmuxSeen: the pane was seen a client of tmux, since it started.
+	tmuxSeen bool
 	fgPGID   int
 	cwdAt    time.Time
 
@@ -419,13 +421,16 @@ func (s *pane) tick(now time.Time) bool {
 				tmuxPane = v.pane
 			}
 		}
-	} else if !s.tmux.at.IsZero() {
-		// The client left: what runs now has its own screen.
-		s.tmux = tmuxView{}
-		if s.info.TmuxPlaced() && (pg == 0 || pg == s.shellPID) {
-			// A pane the user put a window in is its shell's now: a restore
-			// starts the shell, not tmux again.
+	} else {
+		if !s.tmux.at.IsZero() {
+			// The client left: what runs now has its own screen.
+			s.tmux = tmuxView{}
+		}
+		if s.tmuxSeen && s.info.TmuxPlaced() && (pg == 0 || pg == s.shellPID) {
+			// A pane the user put a window in, its client gone, is its
+			// shell's now: a restore starts the shell, not tmux again.
 			s.info.Command = nil
+			s.tmuxSeen = false
 			changed = true
 		}
 	}

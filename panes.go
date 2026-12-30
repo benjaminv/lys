@@ -343,6 +343,12 @@ func (a *App) paneCard(c *ui.Context, pal *palette, bar ui.TitleBar, shown float
 					if z == zoneSwap && p.Tmux == "" {
 						z = zoneNone
 					}
+					// A window shown on its own changes in place only: it
+					// gets no pane beside it, which would make it a session
+					// of a project.
+					if z != zoneSwap && tmuxViewer(s) {
+						z = zoneNone
+					}
 				}
 				a.tmuxZone, a.tmuxZonePane = z, p.ID
 				zone, tmuxDrop = z, true

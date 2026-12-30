@@ -1510,6 +1510,36 @@ func (msgs Messages) TmuxStaysOnHost() string {
 	return Catalog.Format(msgs.locale, "tmuxStaysOnHost", nil)
 }
 
+// TmuxDropNeedsUpdate says "Update Lys on {host} to drop tmux windows into panes: it showed the window on its own."
+// in the language the app shows.
+func TmuxDropNeedsUpdate(host string) string { return In(i18n.Locale()).TmuxDropNeedsUpdate(host) }
+
+// TmuxDropNeedsUpdate says "Update Lys on {host} to drop tmux windows into panes: it showed the window on its own."
+// in the language of msgs.
+func (msgs Messages) TmuxDropNeedsUpdate(host string) string {
+	return Catalog.Format(msgs.locale, "tmuxDropNeedsUpdate", map[string]any{"host": host})
+}
+
+// TmuxKillWindowTitle says "Kill \"{name}\"?"
+// in the language the app shows.
+func TmuxKillWindowTitle(name string) string { return In(i18n.Locale()).TmuxKillWindowTitle(name) }
+
+// TmuxKillWindowTitle says "Kill \"{name}\"?"
+// in the language of msgs.
+func (msgs Messages) TmuxKillWindowTitle(name string) string {
+	return Catalog.Format(msgs.locale, "tmuxKillWindowTitle", map[string]any{"name": name})
+}
+
+// TmuxKillWindow says "Kill Window"
+// in the language the app shows.
+func TmuxKillWindow() string { return In(i18n.Locale()).TmuxKillWindow() }
+
+// TmuxKillWindow says "Kill Window"
+// in the language of msgs.
+func (msgs Messages) TmuxKillWindow() string {
+	return Catalog.Format(msgs.locale, "tmuxKillWindow", nil)
+}
+
 // TmuxShownIn says "in {project}"
 // in the language the app shows.
 func TmuxShownIn(project string) string { return In(i18n.Locale()).TmuxShownIn(project) }

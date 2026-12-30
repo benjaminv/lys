@@ -33,12 +33,16 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 		a.tmuxFollow = ""
 	}
 	if f, ok := strings.CutPrefix(a.tmuxFollow, h.name+"\x00"); ok {
-		pane, to, _ := strings.Cut(f, "\x00")
+		pane, rest, _ := strings.Cut(f, "\x00")
+		to, into, _ := strings.Cut(rest, "\x00")
 		for _, w := range h.tmux {
 			// Once the list has it in its new session.
 			if w.Pane == pane && w.Session == to {
 				a.tmuxFollow = ""
-				if w.Pane != shown {
+				switch {
+				case into != "" && into != "-":
+					a.defer_(func() { a.placeTmux(h, pane, proto.TmuxShowParams{Into: into}) })
+				case w.Pane != shown:
 					a.defer_(func() { a.showTmux(h, w) })
 				}
 				break
@@ -399,19 +403,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		a.defer_(func() { a.placeTmuxWindow(h, pane, target, before) })
 	}
 	if row.Clicked() && !selected && !renaming {
-		if place != nil && !place.onScreen {
-			// Shown in a pane already: the click goes there, no second copy.
-			sid, pid := place.session, place.pane
-			a.defer_(func() {
-				if s := a.session(sid); s != nil && s.PaneByID(pid) != nil {
-					a.setFocus(s, pid)
-					a.selectSession(sid)
-					a.focusPane(pid)
-				}
-			})
-		} else {
-			a.showTmux(h, w)
-		}
+		a.showTmux(h, w)
 	}
 	if row.DoubleClicked() {
 		a.tmuxRenaming, a.renameBuf, a.renameFrames = keyOf(), tmuxName(w), 0
@@ -462,9 +454,9 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 			}
 			a.confirm = &confirmation{
 				open:    true,
-				title:   locales.ConfirmCloseTitle(tmuxName(w)),
+				title:   locales.TmuxKillWindowTitle(tmuxName(w)),
 				detail:  detail,
-				action:  locales.TmuxCloseWindow(),
+				action:  locales.TmuxKillWindow(),
 				destroy: true,
 				run:     func() { a.callOn(h, "tmux.window", proto.TmuxWindowParams{Pane: w.Pane, Action: "close"}, nil) },
 			}
@@ -539,6 +531,11 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 // one if it shows the host's tmux, else one a click started, else a new
 // one (kerod's tmux.show).
 func (a *App) showTmux(h *host, w proto.TmuxWindow) {
+	// Shown in a pane of a project already: there, no second copy.
+	if pl := a.tmuxPlaces(h)[w.Pane]; pl != nil {
+		a.goToPane(pl.session, pl.pane)
+		return
+	}
 	cl := h.cl
 	if h.remote() && h.conn != connReady {
 		a.toast(locales.ToastTmuxHostOffline(h.label()))
@@ -687,7 +684,10 @@ func (a *App) newTmuxWindow(h *host, p proto.CreateParams) {
 	}
 	tp := proto.TmuxNewParams{Session: name, Dir: p.Dir, Project: p.Project}
 	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h {
-		tp.Viewer = s.ID
+		// Shown on its own only: a pane of a project stays as it is.
+		if tmuxViewer(s) {
+			tp.Viewer = s.ID
+		}
 		// Shown a tmux window, the new one goes in its tmux session, the
 		// one the user looks at.
 		if shown := a.tmuxShown(h); shown != "" {
@@ -705,7 +705,7 @@ func (a *App) newTmuxWindow(h *host, p proto.CreateParams) {
 // directory, and shows it.
 func (a *App) newTmuxWindowIn(h *host, w proto.TmuxWindow) {
 	tp := proto.TmuxNewParams{Session: w.Session, Dir: w.Dir}
-	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h {
+	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h && tmuxViewer(s) {
 		tp.Project, tp.Viewer = s.Project, s.ID
 	}
 	a.callTmuxNew(h, tp)
@@ -730,7 +730,7 @@ func tmuxSafeName(name string) string {
 // w's folder: typed into its shell, which stays after Claude.
 func (a *App) newClaudeIn(h *host, w proto.TmuxWindow) {
 	tp := proto.TmuxNewParams{Session: w.Session, Dir: w.Dir, Run: "claude"}
-	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h {
+	if s := a.session(a.selected); s != nil && a.hostOf(s.ID) == h && tmuxViewer(s) {
 		tp.Project, tp.Viewer = s.Project, s.ID
 	}
 	a.callTmuxNew(h, tp)
@@ -804,7 +804,9 @@ func (h *host) tmuxWindowName(p *proto.Pane) string {
 // tmux window names it while the user is in it, as a focused program
 // does.
 func (a *App) sessionName(s *proto.Session) string {
-	if s.Name == "" && s.TmuxMixed() && (a.set.SessionName == "" || a.set.SessionName == proto.NameFocused) {
+	// An unnamed session is named by its focused pane: the tmux window it
+	// shows, typed or dropped, follows what the pane shows.
+	if s.Name == "" && (a.set.SessionName == "" || a.set.SessionName == proto.NameFocused) {
 		if n := a.hostOf(s.ID).tmuxWindowName(s.FocusPane()); n != "" {
 			return n
 		}
@@ -932,6 +934,10 @@ func (a *App) placeTmux(h *host, pane string, p proto.TmuxShowParams) {
 				return
 			}
 			a.replaceSession(h, ns)
+			if !tmuxPlacedAsAsked(p, ns) {
+				// A lysd before drops took it for a click.
+				a.toast(locales.TmuxDropNeedsUpdate(h.label()))
+			}
 			a.selectSession(ns.ID)
 			if a.focus == nil {
 				a.focus = map[string]string{}
@@ -947,4 +953,42 @@ func (a *App) placeTmux(h *host, pane string, p proto.TmuxShowParams) {
 			}
 		})
 	}()
+}
+
+// goToPane selects a session and puts the user in its pane.
+func (a *App) goToPane(sid, pid string) {
+	a.defer_(func() {
+		if s := a.session(sid); s != nil && s.PaneByID(pid) != nil {
+			a.setFocus(s, pid)
+			a.selectSession(sid)
+			a.focusPane(pid)
+		}
+	})
+}
+
+// tmuxPlacedAsAsked reports whether lysd's answer to a drop is what a lysd
+// that knows drops gives: a pane the user put the window in.
+func tmuxPlacedAsAsked(p proto.TmuxShowParams, ns proto.Session) bool {
+	switch {
+	case p.Into != "":
+		return ns.PaneByID(p.Into) != nil
+	case p.Split != "":
+		pn := ns.PaneByID(ns.CreatedPane)
+		return pn != nil && pn.TmuxPlaced()
+	case p.New:
+		return len(ns.Panes) == 1 && ns.Panes[0].TmuxPlaced()
+	}
+	return true
+}
+
+// tmuxAddrChip marks a row whose pane shows a tmux window, by where it is
+// in tmux ("tmux cto:1"); nothing for "".
+func tmuxAddrChip(c *ui.Context, pal *palette, addr string) {
+	if addr == "" {
+		return
+	}
+	ui.Row(c.Key("tmux-chip")).Height(16).Padding(0, 5).Radius(4).AlignItems(ui.Center).Shrink(3).MinWidth(24).MaxWidth(120).
+		Background(pal.accent.Alpha(0.12)).Children(func() {
+		ui.Text(c, "tmux "+addr).FontSize(11).FontWeight(500).TextColor(pal.accent).SingleLine().Ellipsis("…").MinWidth(0)
+	})
 }

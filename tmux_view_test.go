@@ -631,3 +631,53 @@ func TestTmuxWindowDropTargets(t *testing.T) {
 	dropAt(885, 350)
 	want("middle of a pane showing tmux", proto.TmuxShowParams{Into: "b"})
 }
+
+// Every route to a window a pane of a project shows goes to that pane:
+// showTmux itself does, not only the row's click. A moved window is
+// followed in that pane, and only once it leaves its session.
+func TestShowTmuxGoesToItsPane(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	view := proto.Pane{ID: "vp", Tmux: "%3", Command: []string{"lys", "__tmux", "--placed", "board", "1"}, Progress: -1}
+	a.st.Sessions = append(a.st.Sessions, proto.Session{ID: "m", Project: "p1", Pane: view, Panes: []proto.Pane{view}, Focus: "vp"})
+	var shown []string
+	a.tmuxShowFn = func(_ *host, w proto.TmuxWindow) { shown = append(shown, w.Pane) }
+	a.showTmux(h, h.tmux[2])
+	tt := ui.NewTester(a.view, 1100, 700)
+	tt.Frame()
+	if a.selected != "m" || len(shown) != 0 {
+		t.Errorf("selected %q, shown on its own %q", a.selected, shown)
+	}
+	if got := a.tmuxFollowFor(h, "%3", true); got != "vp" {
+		t.Errorf("follow a moved window in %q, want vp", got)
+	}
+	if got := a.tmuxFollowFor(h, "%3", false); got != "" {
+		t.Errorf("follow a window that stays in its session in %q", got)
+	}
+	// Unnamed, the session is named by the window its pane shows.
+	if got := a.sessionName(a.session("m")); got != "cto" {
+		t.Errorf("session name %q, want cto", got)
+	}
+}
+
+// Closing what only shows tmux ends nothing, so asks nothing; an answer
+// from a lysd that knows no drops is told apart.
+func TestTmuxCloseAndDropAnswers(t *testing.T) {
+	placed := proto.Pane{ID: "vp", Tmux: "%3", Process: "claude", Status: proto.Working, Command: []string{"lys", "__tmux", "--placed", "board", "1"}}
+	own := proto.Pane{ID: "o", Process: "vim", Status: proto.Idle}
+	if !onlyTmuxRuns(&proto.Session{Panes: []proto.Pane{placed}}) {
+		t.Error("a session showing tmux only would ask")
+	}
+	if onlyTmuxRuns(&proto.Session{Panes: []proto.Pane{placed, own}}) {
+		t.Error("a session running vim would not ask")
+	}
+	old := proto.Pane{ID: "x", Command: []string{"lys", "__tmux", "board", "1"}}
+	if tmuxPlacedAsAsked(proto.TmuxShowParams{New: true}, proto.Session{Panes: []proto.Pane{old}}) {
+		t.Error("a view on its own taken for a drop onto a project")
+	}
+	if !tmuxPlacedAsAsked(proto.TmuxShowParams{New: true}, proto.Session{Panes: []proto.Pane{placed}}) {
+		t.Error("a drop onto a project not taken")
+	}
+	if !tmuxPlacedAsAsked(proto.TmuxShowParams{Split: "o"}, proto.Session{Panes: []proto.Pane{own, placed}, CreatedPane: "vp"}) {
+		t.Error("a drop beside a pane not taken")
+	}
+}
