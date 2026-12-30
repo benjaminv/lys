@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.11
+
+- tmux windows are listed in one place, under a "tmux" divider. A window
+  a pane shows says where ("in <project>"), and clicking it takes you to
+  that pane. Clicking any other window shows it on its own, leaving your
+  panes as they are.
+- Drag a tmux window onto a project, a session, the edge of a pane, or
+  the middle of a pane already showing tmux to show it there.
+- A pane showing a tmux window says which ("tmux cto:1"), and so does its
+  session while you are in it.
+- Split on a pane showing tmux splits in tmux; hold Option for a pane of
+  Lys's. Closing it stops showing the window, which keeps running. Kill
+  Window on a tmux row ends it, and always asks first.
+- Detaching from a window you dragged into a pane leaves a shell there.
+
 ## 2.0.10
 
 - A session that shows a tmux window beside panes of your own takes the
