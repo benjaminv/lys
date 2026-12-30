@@ -41,9 +41,12 @@ func (a *App) tmuxGroups(c *ui.Context, pal *palette, h *host, gi, n *int) {
 				a.tmuxFollow = ""
 				switch {
 				case into != "" && into != "-":
-					a.defer_(func() { a.placeTmux(h, pane, proto.TmuxShowParams{Into: into}) })
+					// In its pane, the user left where they are.
+					a.defer_(func() { a.placeTmuxIn(h, pane, proto.TmuxShowParams{Into: into}, false) })
 				case w.Pane != shown:
-					a.defer_(func() { a.showTmux(h, w) })
+					// In the view on its own it was in, even where a pane
+					// of a project shows it too.
+					a.defer_(func() { a.showTmuxAlone(h, w) })
 				}
 				break
 			}
@@ -536,6 +539,11 @@ func (a *App) showTmux(h *host, w proto.TmuxWindow) {
 		a.goToPane(pl.session, pl.pane)
 		return
 	}
+	a.showTmuxAlone(h, w)
+}
+
+// showTmuxAlone shows w on its own, wherever else it is shown.
+func (a *App) showTmuxAlone(h *host, w proto.TmuxWindow) {
 	cl := h.cl
 	if h.remote() && h.conn != connReady {
 		a.toast(locales.ToastTmuxHostOffline(h.label()))
@@ -899,6 +907,11 @@ func (a *App) tmuxShowParams(h *host, w proto.TmuxWindow) proto.TmuxShowParams {
 // session of a project, a new pane beside another, or in place of the
 // window a pane shows. The user is put in it.
 func (a *App) placeTmux(h *host, pane string, p proto.TmuxShowParams) {
+	a.placeTmuxIn(h, pane, p, true)
+}
+
+// placeTmuxIn is placeTmux; go tells whether the user is put in the pane.
+func (a *App) placeTmuxIn(h *host, pane string, p proto.TmuxShowParams, go_ bool) {
 	var w proto.TmuxWindow
 	found := false
 	for _, x := range h.tmux {
@@ -937,6 +950,9 @@ func (a *App) placeTmux(h *host, pane string, p proto.TmuxShowParams) {
 			if !tmuxPlacedAsAsked(p, ns) {
 				// A lysd before drops took it for a click.
 				a.toast(locales.TmuxDropNeedsUpdate(h.label()))
+			}
+			if !go_ {
+				return
 			}
 			a.selectSession(ns.ID)
 			if a.focus == nil {
