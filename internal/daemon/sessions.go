@@ -109,10 +109,21 @@ func (d *Daemon) findSessionLocked(ref string) *session {
 	}
 	var found *session
 	for _, s := range d.sessions {
-		n := s.shownName()
-		// A window's name, hidden beside panes of the session's own, still finds it.
-		if strings.HasPrefix(s.id, ref) || n != "" && strings.EqualFold(n, ref) || s.tmuxName != "" && s.name == s.tmuxName && strings.EqualFold(s.tmuxName, ref) {
+		if n := s.shownName(); strings.HasPrefix(s.id, ref) || n != "" && strings.EqualFold(n, ref) {
 			if found != nil && found != s {
+				return nil
+			}
+			found = s
+		}
+	}
+	if found != nil {
+		return found
+	}
+	// A window's name, hidden beside panes of the session's own, finds it
+	// when no name shown does.
+	for _, s := range d.sessions {
+		if s.tmuxName != "" && s.name == s.tmuxName && strings.EqualFold(s.tmuxName, ref) {
+			if found != nil {
 				return nil
 			}
 			found = s

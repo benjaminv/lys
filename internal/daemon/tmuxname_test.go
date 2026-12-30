@@ -58,3 +58,22 @@ func TestTmuxNameHiddenAndChosen(t *testing.T) {
 		t.Errorf("chosen name %q, tmux name %q", n, s.tmuxName)
 	}
 }
+
+// A name shown wins over a window's name hidden in another session.
+func TestTmuxNameLookupPrefersShown(t *testing.T) {
+	d := testDaemon(t)
+	view := &pane{info: proto.Pane{ID: "v", Command: []string{"lys", "__tmux", "board", "1"}}}
+	own := &pane{info: proto.Pane{ID: "o", Shell: "bash"}}
+	mixed := &session{id: "s1", name: "cto", tmuxName: "cto", panes: []*pane{view, own}}
+	named := &session{id: "s2", name: "cto", panes: []*pane{{info: proto.Pane{ID: "n", Shell: "bash"}}}}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sessions = []*session{mixed, named}
+	if found := d.findSessionLocked("cto"); found != named {
+		t.Errorf("found %v, want the session showing the name", found)
+	}
+	d.sessions = []*session{mixed}
+	if found := d.findSessionLocked("cto"); found != mixed {
+		t.Errorf("found %v, want the window's session", found)
+	}
+}

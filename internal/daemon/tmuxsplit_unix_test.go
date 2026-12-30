@@ -49,7 +49,10 @@ func TestSplitFromTmuxView(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.removePane(second.CreatedPane)
-	if s.project != "pr" {
-		t.Errorf("a second split moved the session to %s", s.project)
+	d.mu.Lock()
+	project = s.project
+	d.mu.Unlock()
+	if project != "pr" {
+		t.Errorf("a second split moved the session to %s", project)
 	}
 }

@@ -1612,7 +1612,8 @@ func (a *App) commitRename() {
 	id, name := a.renaming, strings.TrimSpace(a.renameBuf)
 	a.renaming = ""
 	s := a.session(id)
-	if s == nil || name == a.sessionName(s) {
+	// The window's name, kept, is the user's to keep for good.
+	if s == nil || name == s.DisplayName(a.set.SessionName) {
 		a.focusTerminal()
 		return
 	}
