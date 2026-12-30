@@ -560,3 +560,74 @@ func TestTmuxShownInProjectGoesToPane(t *testing.T) {
 		t.Errorf("the view on its own is not reused: viewer %q", p.Viewer)
 	}
 }
+
+// A tmux window dragged from the sidebar: onto a project, a session of it
+// shows it; onto a session row, a new pane right of the focused one; onto
+// a pane's edge, a new pane on that side; onto the middle of a pane
+// showing tmux, that pane changes to it. The middle of a pane of Lys's
+// takes nothing.
+func TestTmuxWindowDropTargets(t *testing.T) {
+	a, h := tmuxTestApp(t)
+	a.st.Projects = append(a.st.Projects, proto.Project{ID: "pr", Name: "repo", Dir: "/r"})
+	a.st.Sessions = append(a.st.Sessions, proto.Session{ID: "rs", Project: "pr", Name: "rows", Pane: proto.Pane{ID: "rp", Shell: "zsh", Dir: "/r", Progress: -1}, Panes: []proto.Pane{{ID: "rp", Shell: "zsh", Dir: "/r", Progress: -1}}, Focus: "rp"})
+	var got []proto.TmuxShowParams
+	a.tmuxPlaceFn = func(hh *host, p proto.TmuxShowParams) {
+		if hh != h {
+			t.Errorf("placed on host %s", hh.name)
+		}
+		got = append(got, p)
+	}
+	tt := ui.NewTester(a.view, 1100, 700)
+	tt.Frame()
+	dropAt := func(x, y float32) {
+		t.Helper()
+		cto, ok := tt.Find("cto")
+		if !ok {
+			t.Fatalf("no cto row: %q", tt.Texts())
+		}
+		drag(tt, cto.X+5, cto.Y+cto.H/2, x, y)
+		tt.Release(x, y)
+		for range 3 {
+			tt.Frame()
+		}
+		// Apart, as a hand's: two presses close together are a double click.
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	at := func(text string) (float32, float32) {
+		t.Helper()
+		r, ok := tt.Find(text)
+		if !ok {
+			t.Fatalf("no %q: %q", text, tt.Texts())
+		}
+		return r.X + 5, r.Y + r.H/2
+	}
+	want := func(step string, p proto.TmuxShowParams) {
+		t.Helper()
+		if len(got) != 1 {
+			t.Fatalf("%s: placed %+v, want one", step, got)
+		}
+		g := got[0]
+		if g.Session != "board" || g.Index != 1 || g.Pane != "%3" || g.New != p.New || g.Project != p.Project || g.Split != p.Split || g.Direction != p.Direction || g.Into != p.Into {
+			t.Errorf("%s: placed %+v, want %+v", step, g, p)
+		}
+		got = nil
+	}
+	dropAt(at("rows"))
+	want("session row", proto.TmuxShowParams{Split: "rp", Direction: "right"})
+	dropAt(at("repo"))
+	want("project", proto.TmuxShowParams{New: true, Project: "pr"})
+	// The two panes of the session selected: fish left, zsh right.
+	dropAt(660, 350)
+	want("right edge of fish", proto.TmuxShowParams{Split: "a", Direction: "right"})
+	dropAt(470, 350)
+	if len(got) != 0 {
+		t.Errorf("the middle of a pane of Lys's took it: %+v", got)
+	}
+	got = nil
+	s := a.session("s1")
+	s.Panes[1].Tmux = "%1"
+	tt.Frame()
+	dropAt(885, 350)
+	want("middle of a pane showing tmux", proto.TmuxShowParams{Into: "b"})
+}

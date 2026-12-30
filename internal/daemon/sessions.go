@@ -157,7 +157,7 @@ func (s *session) shownName() string {
 func onlyViews(s *session) bool {
 	for _, p := range s.panes {
 		p.mu.Lock()
-		v := p.info.TmuxView()
+		v := p.info.TmuxView() && !p.info.TmuxPlaced()
 		p.mu.Unlock()
 		if !v {
 			return false

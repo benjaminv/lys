@@ -476,6 +476,20 @@ func (a *App) groupBody(c *ui.Context, pal *palette, g group, gi int, moving boo
 			})
 		}
 	}
+	// A tmux window dropped on it: a session of the project shows it.
+	if id != "" {
+		if d, over := ui.DragOver[tmuxWinDrag](hdr); over && d.host == g.host {
+			hdr.Background(pal.rowHover)
+		}
+		if d, ok := ui.Drop[tmuxWinDrag](hdr); ok {
+			if d.host != g.host {
+				a.toast(locales.TmuxStaysOnHost())
+			} else {
+				h, pane, project := d.host, d.pane, id
+				a.defer_(func() { a.placeTmux(h, pane, proto.TmuxShowParams{New: true, Project: project}) })
+			}
+		}
+	}
 	if hdr.Clicked() && !renaming {
 		a.toggleProject(key)
 	}
@@ -596,6 +610,20 @@ func (a *App) sessionRow(c *ui.Context, pal *palette, s *proto.Session, n *int) 
 		chosen(row, pal)
 	case hovered:
 		bg = pal.rowHover
+	}
+	// A tmux window dropped on it: a new pane, right of the focused one.
+	if d, over := ui.DragOver[tmuxWinDrag](row); over && d.host == a.hostOf(s.ID) && !selected {
+		bg = pal.rowHover
+	}
+	if d, ok := ui.Drop[tmuxWinDrag](row); ok && d.host != a.hostOf(s.ID) {
+		a.toast(locales.TmuxStaysOnHost())
+	} else if ok {
+		h, pane, sid := d.host, d.pane, s.ID
+		a.defer_(func() {
+			if s := a.session(sid); s != nil {
+				a.placeTmux(h, pane, proto.TmuxShowParams{Split: a.focusOf(s), Direction: "right"})
+			}
+		})
 	}
 	row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 110 * time.Millisecond}))
 	// A session of a host the app lost shows as it was, faded, until the

@@ -145,11 +145,12 @@ type App struct {
 	// The same for tmux windows, by tmuxKey, and those finished unseen.
 	tmuxStatuses map[string]proto.Status
 	tmuxUnread   map[string]bool
-	tmuxBlank    map[string]bool               // windows the last list showed no agent in, once
-	tmuxReady    map[string]bool               // the hosts whose first state since connecting came (setState)
-	tmuxNotice   func(title string)            // for tests: takes the notifications instead
-	tmuxShowFn   func(*host, proto.TmuxWindow) // for tests: takes showTmux's windows instead
-	tmuxKilled   tmuxSessionRef                // a tmux session killed, while its views close
+	tmuxBlank    map[string]bool                   // windows the last list showed no agent in, once
+	tmuxReady    map[string]bool                   // the hosts whose first state since connecting came (setState)
+	tmuxNotice   func(title string)                // for tests: takes the notifications instead
+	tmuxShowFn   func(*host, proto.TmuxWindow)     // for tests: takes showTmux's windows instead
+	tmuxPlaceFn  func(*host, proto.TmuxShowParams) // for tests: takes placeTmux's asks instead
+	tmuxKilled   tmuxSessionRef                    // a tmux session killed, while its views close
 	// tmuxGone are the tmux sessions the sidebar kept something of, by
 	// host:session, since when their host lists them no more.
 	tmuxGone map[string]time.Time
@@ -196,7 +197,10 @@ type App struct {
 	// Panes dragged: the zone last under the pointer, the pane whose
 	// drop preview shows and since when, and the panes just moved, which
 	// spring in.
-	lastZone     dropZone
+	lastZone dropZone
+	// tmuxZone is where a tmux window dragged over tmuxZonePane would go.
+	tmuxZone     dropZone
+	tmuxZonePane string
 	previewKey   string
 	previewSince time.Time
 	previewShown bool

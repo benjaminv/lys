@@ -1470,6 +1470,46 @@ func (msgs Messages) TmuxKillSessionDetail(count int) string {
 	return Catalog.Format(msgs.locale, "tmuxKillSessionDetail", map[string]any{"count": count})
 }
 
+// TmuxShowHere says "Show Here"
+// in the language the app shows.
+func TmuxShowHere() string { return In(i18n.Locale()).TmuxShowHere() }
+
+// TmuxShowHere says "Show Here"
+// in the language of msgs.
+func (msgs Messages) TmuxShowHere() string {
+	return Catalog.Format(msgs.locale, "tmuxShowHere", nil)
+}
+
+// TmuxSplitInTmux says "Split in tmux (Option: a pane of its own)"
+// in the language the app shows.
+func TmuxSplitInTmux() string { return In(i18n.Locale()).TmuxSplitInTmux() }
+
+// TmuxSplitInTmux says "Split in tmux (Option: a pane of its own)"
+// in the language of msgs.
+func (msgs Messages) TmuxSplitInTmux() string {
+	return Catalog.Format(msgs.locale, "tmuxSplitInTmux", nil)
+}
+
+// TmuxOnScreen says "on screen"
+// in the language the app shows.
+func TmuxOnScreen() string { return In(i18n.Locale()).TmuxOnScreen() }
+
+// TmuxOnScreen says "on screen"
+// in the language of msgs.
+func (msgs Messages) TmuxOnScreen() string {
+	return Catalog.Format(msgs.locale, "tmuxOnScreen", nil)
+}
+
+// TmuxStaysOnHost says "A tmux window stays on its machine: drop it on a project, session or pane of the same one."
+// in the language the app shows.
+func TmuxStaysOnHost() string { return In(i18n.Locale()).TmuxStaysOnHost() }
+
+// TmuxStaysOnHost says "A tmux window stays on its machine: drop it on a project, session or pane of the same one."
+// in the language of msgs.
+func (msgs Messages) TmuxStaysOnHost() string {
+	return Catalog.Format(msgs.locale, "tmuxStaysOnHost", nil)
+}
+
 // TmuxShownIn says "in {project}"
 // in the language the app shows.
 func TmuxShownIn(project string) string { return In(i18n.Locale()).TmuxShownIn(project) }

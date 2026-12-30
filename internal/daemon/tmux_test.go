@@ -67,11 +67,11 @@ func TestTmuxBinaryWithAServicePath(t *testing.T) {
 // A pane showing a window keeps the host's bar colour for a restore.
 func TestTmuxCommandBar(t *testing.T) {
 	d := &Daemon{exe: "lys"}
-	cmd := strings.Join(d.tmuxCommand(proto.TmuxShowParams{Session: "Dc", Index: 2, Bar: "#3a8f47"}), " ")
+	cmd := strings.Join(d.tmuxCommand(proto.TmuxShowParams{Session: "Dc", Index: 2, Bar: "#3a8f47"}, false), " ")
 	if !strings.Contains(cmd, "__tmux") || !strings.Contains(cmd, "--bar #3a8f47 Dc 2") {
 		t.Errorf("command %q", cmd)
 	}
-	cmd = strings.Join(d.tmuxCommand(proto.TmuxShowParams{Session: "Dc", Index: 2, Bar: "x;y"}), " ")
+	cmd = strings.Join(d.tmuxCommand(proto.TmuxShowParams{Session: "Dc", Index: 2, Bar: "x;y"}, false), " ")
 	if strings.Contains(cmd, "--bar") {
 		t.Errorf("a bar that is no colour: %q", cmd)
 	}
@@ -142,5 +142,24 @@ func TestTmuxShownWhileNoAppFollows(t *testing.T) {
 func TestLiveExe(t *testing.T) {
 	if !liveExe("/usr/bin/tmux") || liveExe("/usr/bin/tmux (deleted)") {
 		t.Error("liveExe")
+	}
+}
+
+// A pane the user put a window in says so in its command, which a restore
+// runs again: tmuxCommandSession still finds the session, and the pane is
+// placed, no view on its own.
+func TestTmuxCommandPlaced(t *testing.T) {
+	d := &Daemon{exe: "lys"}
+	cmd := d.tmuxCommand(proto.TmuxShowParams{Session: "Dc", Index: 2, Bar: "#3a8f47"}, true)
+	if i := tmuxCommandSession(cmd); i == 0 || cmd[i] != "Dc" {
+		t.Errorf("session at %d of %q", i, cmd)
+	}
+	p := proto.Pane{Command: cmd}
+	if !p.TmuxView() || !p.TmuxPlaced() {
+		t.Errorf("view %v placed %v: %q", p.TmuxView(), p.TmuxPlaced(), cmd)
+	}
+	p.Command = d.tmuxCommand(proto.TmuxShowParams{Session: "Dc", Index: 2}, false)
+	if p.TmuxPlaced() {
+		t.Errorf("a view on its own is placed: %q", p.Command)
 	}
 }

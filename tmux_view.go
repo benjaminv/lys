@@ -290,7 +290,11 @@ func (a *App) tmuxGroupBody(c *ui.Context, pal *palette, h *host, ws []proto.Tmu
 		return
 	}
 	for _, w := range ws {
-		a.tmuxRow(c, pal, h, w, w.Pane == shown, places[w.Pane], n)
+		place := places[w.Pane]
+		if w.Pane == shown {
+			place = &tmuxPlace{onScreen: true}
+		}
+		a.tmuxRow(c, pal, h, w, w.Pane == shown, place, n)
 	}
 }
 
@@ -395,7 +399,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		a.defer_(func() { a.placeTmuxWindow(h, pane, target, before) })
 	}
 	if row.Clicked() && !selected && !renaming {
-		if place != nil {
+		if place != nil && !place.onScreen {
 			// Shown in a pane already: the click goes there, no second copy.
 			sid, pid := place.session, place.pane
 			a.defer_(func() {
@@ -515,7 +519,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 					status()
 				})
 				if place != nil {
-					ui.Text(c, locales.TmuxShownIn(place.project)).FontSize(12).TextColor(pal.accent).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Text(c, place.label()).FontSize(12).TextColor(pal.accent).SingleLine().Ellipsis("…").MinWidth(0)
 				} else {
 					ui.Text(c, dirName(h.shortDir(w.Dir))).FontSize(12).TextColor(pal.textFaint).SingleLine().Ellipsis("…").MinWidth(0)
 				}
@@ -524,7 +528,7 @@ func (a *App) tmuxRow(c *ui.Context, pal *palette, h *host, w proto.TmuxWindow, 
 		}
 		name()
 		if place != nil {
-			ui.Text(c, locales.TmuxShownIn(place.project)).FontSize(12).TextColor(pal.accent).SingleLine().Ellipsis("…").Shrink(3).MinWidth(24).MaxWidth(110)
+			ui.Text(c, place.label()).FontSize(12).TextColor(pal.accent).SingleLine().Ellipsis("…").Shrink(3).MinWidth(24).MaxWidth(110)
 		}
 		ui.Spacer(c)
 		status()
@@ -661,7 +665,7 @@ func (a *App) tmuxHidden(h *host, s *proto.Session) bool {
 // stays in its project.
 func tmuxViewer(s *proto.Session) bool {
 	for i := range s.Panes {
-		if !s.Panes[i].TmuxView() {
+		if !s.Panes[i].TmuxView() || s.Panes[i].TmuxPlaced() {
 			return false
 		}
 	}
@@ -811,6 +815,14 @@ func (a *App) sessionName(s *proto.Session) string {
 // tmuxPlace is where a pane of a project shows a tmux window.
 type tmuxPlace struct {
 	session, pane, project string
+	onScreen               bool // shown on its own, and looked at
+}
+
+func (p *tmuxPlace) label() string {
+	if p.onScreen {
+		return locales.TmuxOnScreen()
+	}
+	return locales.TmuxShownIn(p.project)
 }
 
 // tmuxPlaces are the tmux windows (by their tmux pane) that panes of the
@@ -879,4 +891,60 @@ func (a *App) tmuxShowParams(h *host, w proto.TmuxWindow) proto.TmuxShowParams {
 		p.Viewer, p.Project = s.ID, s.Project
 	}
 	return p
+}
+
+// placeTmux shows the window of tmux pane in a pane, as p asks: a new
+// session of a project, a new pane beside another, or in place of the
+// window a pane shows. The user is put in it.
+func (a *App) placeTmux(h *host, pane string, p proto.TmuxShowParams) {
+	var w proto.TmuxWindow
+	found := false
+	for _, x := range h.tmux {
+		if x.Pane == pane {
+			w, found = x, true
+		}
+	}
+	if !found {
+		return
+	}
+	if h.remote() && h.conn != connReady {
+		a.toast(locales.HostNotConnected(h.label()))
+		return
+	}
+	p.Session, p.Index, p.Pane, p.Name, p.Dir, p.Bar = w.Session, w.Index, w.Pane, tmuxName(w), w.Dir, tmuxBar(h)
+	if a.tmuxPlaceFn != nil {
+		a.tmuxPlaceFn(h, p)
+		return
+	}
+	cl, gen := h.cl, h.gen
+	if cl == nil {
+		return
+	}
+	go func() {
+		var ns proto.Session
+		err := cl.Call("tmux.show", p, &ns)
+		a.update(func() {
+			if h.gen != gen {
+				return
+			}
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.replaceSession(h, ns)
+			a.selectSession(ns.ID)
+			if a.focus == nil {
+				a.focus = map[string]string{}
+			}
+			focus := ns.Focus
+			if p.Into != "" {
+				focus = p.Into
+			}
+			if focus != "" {
+				a.focus[ns.ID] = focus
+				a.ensureTerm(focus)
+				a.focusPane(focus)
+			}
+		})
+	}()
 }

@@ -56,3 +56,34 @@ func TestSplitFromTmuxView(t *testing.T) {
 		t.Errorf("a second split moved the session to %s", project)
 	}
 }
+
+// A window dropped beside a pane is a pane of the user's: its command
+// says so, the session stays in its project, and a pane split from it
+// moves nothing, unlike one split from a view of the window on its own.
+func TestTmuxShowSplitPlaced(t *testing.T) {
+	if tmuxBinary(0, nil) == "" {
+		t.Skip("no tmux here")
+	}
+	d := testDaemon(t)
+	d.exe = "/usr/bin/true"
+	dir := t.TempDir()
+	own := &pane{sid: "s1", info: proto.Pane{ID: "o", Dir: dir, Cols: 80, Rows: 24}}
+	s := &session{id: "s1", project: "pr", name: "work", panes: []*pane{own}, focus: "o"}
+	d.panes["o"], d.sessions = own, []*session{s}
+
+	got, err := d.tmuxShow(proto.TmuxShowParams{Session: "board", Index: 1, Pane: "%3", Dir: dir, Split: "o", Direction: "right"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.removePane(got.CreatedPane)
+	p := got.PaneByID(got.CreatedPane)
+	if p == nil || !p.TmuxPlaced() || tmuxCommandSession(p.Command) == 0 {
+		t.Fatalf("dropped pane %+v, want one placed", p)
+	}
+	d.mu.Lock()
+	moved, alone := s.project != "pr", onlyViews(s)
+	d.mu.Unlock()
+	if moved || alone {
+		t.Errorf("project moved %v, a view on its own %v", moved, alone)
+	}
+}

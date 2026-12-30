@@ -320,23 +320,61 @@ func (a *App) paneCard(c *ui.Context, pal *palette, bar ui.TitleBar, shown float
 		a.focusPane(p.ID)
 	}
 
-	// Another pane dragged over this one: where it would go.
+	// Another pane dragged over this one: where it would go. A tmux window
+	// dragged from the sidebar: an edge gets a new pane showing it; the
+	// middle of a pane showing tmux changes to it. The middle of a pane of
+	// Lys's takes none: it never replaces a shell. One element takes one
+	// type of drag, so both come as a paneDropped.
 	zone := zoneNone
-	if multi {
-		if d, over := ui.DragOver[paneDrag](card); over && d.session == s.ID && d.pane != p.ID {
-			if x, y, in := card.PointerPosition(); in {
-				b := a.paneRef("card-" + p.ID).Bounds(c)
+	tmuxDrop := false
+	if v, over := ui.DragOver[paneDropped](card); over {
+		x, y, in := card.PointerPosition()
+		b := a.paneRef("card-" + p.ID).Bounds(c)
+		switch d := v.(type) {
+		case paneDrag:
+			if multi && in && d.session == s.ID && d.pane != p.ID {
 				zone = zoneAt(x/max(b.W, 1), y/max(b.H, 1))
 			}
-		}
-		if d, ok := ui.Drop[paneDrag](card); ok && d.session == s.ID && d.pane != p.ID {
-			sid, target := s.ID, p.ID
-			drop := a.lastZone
-			a.defer_(func() { a.movePane(sid, d.pane, target, drop) })
+		case tmuxWinDrag:
+			if d.host == a.hostOf(s.ID) && !p.Browser() {
+				z := zoneNone
+				if in {
+					z = zoneAt(x/max(b.W, 1), y/max(b.H, 1))
+					if z == zoneSwap && p.Tmux == "" {
+						z = zoneNone
+					}
+				}
+				a.tmuxZone, a.tmuxZonePane = z, p.ID
+				zone, tmuxDrop = z, true
+			}
 		}
 	}
-	if zone != zoneNone {
+	if zone != zoneNone && !tmuxDrop {
 		a.lastZone = zone
+	}
+	if v, ok := ui.Drop[paneDropped](card); ok {
+		switch d := v.(type) {
+		case paneDrag:
+			if multi && d.session == s.ID && d.pane != p.ID {
+				sid, target := s.ID, p.ID
+				drop := a.lastZone
+				a.defer_(func() { a.movePane(sid, d.pane, target, drop) })
+			}
+		case tmuxWinDrag:
+			if d.host != a.hostOf(s.ID) {
+				a.toast(locales.TmuxStaysOnHost())
+			} else if a.tmuxZonePane == p.ID && a.tmuxZone != zoneNone {
+				h, pane, target, z := d.host, d.pane, p.ID, a.tmuxZone
+				a.tmuxZone, a.tmuxZonePane = zoneNone, ""
+				a.defer_(func() {
+					if z == zoneSwap {
+						a.placeTmux(h, pane, proto.TmuxShowParams{Into: target})
+					} else {
+						a.placeTmux(h, pane, proto.TmuxShowParams{Split: target, Direction: z.side()})
+					}
+				})
+			}
+		}
 	}
 
 	dragging := false
@@ -354,7 +392,7 @@ func (a *App) paneCard(c *ui.Context, pal *palette, bar ui.TitleBar, shown float
 			v.Opacity(v.Animate("on", b2f(!focused), 160*time.Millisecond))
 		}
 		if zone != zoneNone {
-			a.dropPreview(c, pal, p.ID, zone)
+			a.dropPreview(c, pal, p.ID, zone, tmuxDrop)
 		}
 	})
 
@@ -404,6 +442,12 @@ func (a *App) followMouse(c *ui.Context, s *proto.Session, p *proto.Pane, card u
 // paneDrag is a pane dragged by its title to another place.
 type paneDrag struct{ session, pane string }
 
+// paneDropped is what a pane takes dropped on it: a pane, or a tmux window.
+type paneDropped interface{ droppedOnPane() }
+
+func (paneDrag) droppedOnPane()    {}
+func (tmuxWinDrag) droppedOnPane() {}
+
 // dropZone is where a pane dropped on another goes: beside it, on a side,
 // or in its place, which the other takes (swap).
 type dropZone int
@@ -442,7 +486,7 @@ func (z dropZone) side() string {
 // dropPreview shows, over the pane under the pointer, the room the
 // dragged pane would take, gliding from zone to zone, with what dropping
 // does.
-func (a *App) dropPreview(c *ui.Context, pal *palette, target string, zone dropZone) {
+func (a *App) dropPreview(c *ui.Context, pal *palette, target string, zone dropZone, tmux bool) {
 	key := target
 	a.previewShown = true
 	if a.previewKey != key {
@@ -464,6 +508,9 @@ func (a *App) dropPreview(c *ui.Context, pal *palette, target string, zone dropZ
 	}
 	if zone == zoneSwap {
 		glyph = swapIcon
+		if tmux {
+			label = locales.TmuxShowHere()
+		}
 	}
 	fadeIn := min(float32(c.Now().Sub(a.previewSince))/float32(140*time.Millisecond), 1)
 	if fadeIn < 1 {
@@ -628,8 +675,12 @@ func (a *App) paneControls(c *ui.Context, pal *palette, s *proto.Session, p *pro
 			return
 		}
 		own := c.Modifiers()&ui.Alt != 0
-		iconButton(c, "split-r", splitRightIcon, a.tip(locales.ActionSplitRight(), "pane.split.right"), pal, func() { a.splitPane(s, p.ID, "right", own) })
-		iconButton(c, "split-d", splitDownIcon, a.tip(locales.ActionSplitDown(), "pane.split.down"), pal, func() { a.splitPane(s, p.ID, "down", own) })
+		tipR, tipD := a.tip(locales.ActionSplitRight(), "pane.split.right"), a.tip(locales.ActionSplitDown(), "pane.split.down")
+		if p.Tmux != "" && !own {
+			tipR, tipD = locales.TmuxSplitInTmux(), locales.TmuxSplitInTmux()
+		}
+		iconButton(c, "split-r", splitRightIcon, tipR, pal, func() { a.splitPane(s, p.ID, "right", own) })
+		iconButton(c, "split-d", splitDownIcon, tipD, pal, func() { a.splitPane(s, p.ID, "down", own) })
 		if multi {
 			sid, pid := s.ID, p.ID
 			zoom := func() { a.defer_(func() { a.zoomPane(a.session(sid), pid) }) }

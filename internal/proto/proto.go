@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -545,6 +546,12 @@ func (s *Session) DisplayName(from string) string {
 // lysd's tmux.show starts it. A tmux attach the user typed is none.
 func (p *Pane) TmuxView() bool { return len(p.Command) > 1 && p.Command[1] == "__tmux" }
 
+// TmuxPlaced reports whether the pane is one the user put a tmux window
+// in, by a drag: one of the user's, not a view of the window on its own.
+func (p *Pane) TmuxPlaced() bool {
+	return p.TmuxView() && slices.Contains(p.Command[2:min(len(p.Command), 7)], "--shell")
+}
+
 // TmuxMixed reports whether the session shows tmux windows beside panes
 // of its own.
 func (s *Session) TmuxMixed() bool { return s.ownPanes() != nil }
@@ -890,6 +897,14 @@ type (
 		Dir     string `json:"dir,omitempty"`
 		Project string `json:"project,omitempty"`
 		Viewer  string `json:"viewer,omitempty"`
+		// Into, a pane showing tmux, changes to the window in place.
+		Into string `json:"into,omitempty"`
+		// Split, a pane, gets the window in a new pane on its Direction side.
+		Split     string `json:"split,omitempty"`
+		Direction string `json:"direction,omitempty"`
+		// New shows the window in a new session of Project, the views on
+		// their own left as they are.
+		New bool `json:"new,omitempty"`
 		// Bar colours tmux's status bar where Lys shows the window, as
 		// #rrggbb: the host's colour in the sidebar.
 		Bar string `json:"bar,omitempty"`
