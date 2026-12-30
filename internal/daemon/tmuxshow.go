@@ -49,6 +49,7 @@ func (d *Daemon) tmuxShow(p proto.TmuxShowParams) (proto.Session, error) {
 			pn.info.Command = d.tmuxCommand(p, pn.info.TmuxPlaced())
 		}
 		pn.mu.Unlock()
+		d.tmuxRename(sess.ID, "", name)
 		d.save()
 		return sess, nil
 	}
@@ -132,15 +133,15 @@ func (d *Daemon) idleTmuxViews(viewer string) []string {
 const tmuxViewGrace = 20 * time.Second
 
 // tmuxCommand is the command of a pane that shows p's window.
-// placed: a pane the user put the window in, which a shell takes over
-// once its client detaches.
+// placed: a pane the user put the window in, which the shell it runs in
+// takes over once its client detaches, as after any command.
 func (d *Daemon) tmuxCommand(p proto.TmuxShowParams, placed bool) []string {
 	cmd := append([]string{d.exe, "__tmux"}, hostTmux()...)
 	if shell.TmuxBar(p.Bar) != "" {
 		cmd = append(cmd, "--bar", p.Bar)
 	}
 	if placed {
-		cmd = append(cmd, "--shell")
+		cmd = append(cmd, "--placed")
 	}
 	cmd = append(cmd, p.Session, strconv.Itoa(p.Index))
 	if p.Pane != "" {
@@ -509,7 +510,7 @@ func tmuxCommandSession(cmd []string) int {
 	if i+1 < len(cmd) && cmd[i] == "--bar" {
 		i += 2
 	}
-	if i+1 < len(cmd) && cmd[i] == "--shell" {
+	if i+1 < len(cmd) && cmd[i] == "--placed" {
 		i++
 	}
 	if i+1 >= len(cmd) {

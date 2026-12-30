@@ -7,13 +7,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"kero/internal/shell"
 )
@@ -35,52 +31,16 @@ func tmuxAttach(args []string) error {
 	a.window = tmuxPaneWindow(bin, a.socket, a.pane)
 	view, err := makeTmuxView(bin, a.socket, a.session)
 	if err != nil {
-		if a.shell {
-			// The pane is the user's: it stays, with a shell.
-			os.Stderr.WriteString(err.Error() + "\n")
-			return execShell(bin, a)
-		}
 		return err
 	}
-	if !a.shell {
-		return syscall.Exec(bin, tmuxAttachArgv(a, view), os.Environ())
-	}
-	// tmux in front, in its own process group, as a shell would run it:
-	// lysd sees the client by its group. A shell takes the pane after.
-	argv := tmuxAttachArgv(a, view)
-	cmd := exec.Command(bin, argv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Foreground: true, Ctty: 0}
-	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN, syscall.SIGTSTP, syscall.SIGINT, syscall.SIGQUIT)
-	cmd.Run()
-	// The terminal back, from the background group tmux leaves it to.
-	unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, syscall.Getpgrp())
-	signal.Reset(syscall.SIGTTOU, syscall.SIGTTIN, syscall.SIGTSTP, syscall.SIGINT, syscall.SIGQUIT)
-	return execShell(bin, a)
-}
-
-// execShell runs the user's shell in the folder of the tmux pane a shows,
-// else where the pane started.
-func execShell(bin string, a tmuxAttachArgs) error {
-	if a.pane != "" {
-		if out, err := runTmux(bin, a.socket, []string{"display-message", "-p", "-t", a.pane, "#{pane_current_path}"}); err == nil {
-			if dir := strings.TrimSpace(string(out)); dir != "" {
-				os.Chdir(dir)
-			}
-		}
-	}
-	sh := shell.Login()
-	if dir, err := os.Getwd(); err == nil {
-		os.Setenv("PWD", dir)
-	}
-	return syscall.Exec(sh, []string{"-" + filepath.Base(sh)}, os.Environ())
+	return syscall.Exec(bin, tmuxAttachArgv(a, view), os.Environ())
 }
 
 // tmuxAttachArgs are lys __tmux's arguments.
 type tmuxAttachArgs struct {
 	socket               []string
 	style                string
-	shell                bool // a shell takes the pane once tmux ends
+	placed               bool // a pane the user put the window in: only lysd reads it
 	session, index, pane string
 	window               string // the pane's window's id, when known
 }
@@ -93,11 +53,11 @@ func parseTmuxAttach(args []string) (tmuxAttachArgs, error) {
 	if len(args) >= 2 && args[0] == "--bar" {
 		a.style, args = shell.TmuxBar(args[1]), args[2:]
 	}
-	if len(args) >= 1 && args[0] == "--shell" {
-		a.shell, args = true, args[1:]
+	if len(args) >= 1 && args[0] == "--placed" {
+		a.placed, args = true, args[1:]
 	}
 	if len(args) < 2 {
-		return a, usageErr("lys __tmux [-L server] [--bar #rrggbb] [--shell] <session> <index> [pane]")
+		return a, usageErr("lys __tmux [-L server] [--bar #rrggbb] [--placed] <session> <index> [pane]")
 	}
 	a.session, a.index = args[0], args[1]
 	if len(args) > 2 {

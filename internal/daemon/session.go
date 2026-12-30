@@ -422,6 +422,12 @@ func (s *pane) tick(now time.Time) bool {
 	} else if !s.tmux.at.IsZero() {
 		// The client left: what runs now has its own screen.
 		s.tmux = tmuxView{}
+		if s.info.TmuxPlaced() && (pg == 0 || pg == s.shellPID) {
+			// A pane the user put a window in is its shell's now: a restore
+			// starts the shell, not tmux again.
+			s.info.Command = nil
+			changed = true
+		}
 	}
 	if tmuxPane != s.info.Tmux {
 		s.info.Tmux = tmuxPane

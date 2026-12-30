@@ -549,7 +549,7 @@ func (p *Pane) TmuxView() bool { return len(p.Command) > 1 && p.Command[1] == "_
 // TmuxPlaced reports whether the pane is one the user put a tmux window
 // in, by a drag: one of the user's, not a view of the window on its own.
 func (p *Pane) TmuxPlaced() bool {
-	return p.TmuxView() && slices.Contains(p.Command[2:min(len(p.Command), 7)], "--shell")
+	return p.TmuxView() && slices.Contains(p.Command[2:min(len(p.Command), 7)], "--placed")
 }
 
 // TmuxMixed reports whether the session shows tmux windows beside panes

@@ -30,8 +30,8 @@ func TestTmuxAttachArgv(t *testing.T) {
 	if _, err := parseTmuxAttach([]string{"--bar", "#3a8f47", "Dc"}); err == nil {
 		t.Error("no window index, no error")
 	}
-	a, err = parseTmuxAttach([]string{"-L", "work", "--bar", "#3a8f47", "--shell", "Dc", "2", "%5"})
-	if err != nil || !a.shell || a.session != "Dc" || a.index != "2" || a.pane != "%5" {
-		t.Errorf("--shell: %+v, %v", a, err)
+	a, err = parseTmuxAttach([]string{"-L", "work", "--bar", "#3a8f47", "--placed", "Dc", "2", "%5"})
+	if err != nil || !a.placed || a.session != "Dc" || a.index != "2" || a.pane != "%5" {
+		t.Errorf("--placed: %+v, %v", a, err)
 	}
 }
