@@ -5456,6 +5456,56 @@ func (msgs Messages) ChangesSplit() string {
 	return Catalog.Format(msgs.locale, "changesSplit", nil)
 }
 
+// ImageOpenThumb says "Open {name}"
+// in the language the app shows.
+func ImageOpenThumb(name string) string { return In(i18n.Locale()).ImageOpenThumb(name) }
+
+// ImageOpenThumb says "Open {name}"
+// in the language of msgs.
+func (msgs Messages) ImageOpenThumb(name string) string {
+	return Catalog.Format(msgs.locale, "imageOpenThumb", map[string]any{"name": name})
+}
+
+// ImageZoomIn says "Zoom In"
+// in the language the app shows.
+func ImageZoomIn() string { return In(i18n.Locale()).ImageZoomIn() }
+
+// ImageZoomIn says "Zoom In"
+// in the language of msgs.
+func (msgs Messages) ImageZoomIn() string {
+	return Catalog.Format(msgs.locale, "imageZoomIn", nil)
+}
+
+// ImageZoomOut says "Zoom Out"
+// in the language the app shows.
+func ImageZoomOut() string { return In(i18n.Locale()).ImageZoomOut() }
+
+// ImageZoomOut says "Zoom Out"
+// in the language of msgs.
+func (msgs Messages) ImageZoomOut() string {
+	return Catalog.Format(msgs.locale, "imageZoomOut", nil)
+}
+
+// ImageFit says "Fit to Viewer"
+// in the language the app shows.
+func ImageFit() string { return In(i18n.Locale()).ImageFit() }
+
+// ImageFit says "Fit to Viewer"
+// in the language of msgs.
+func (msgs Messages) ImageFit() string {
+	return Catalog.Format(msgs.locale, "imageFit", nil)
+}
+
+// ImageActualSize says "Actual Size"
+// in the language the app shows.
+func ImageActualSize() string { return In(i18n.Locale()).ImageActualSize() }
+
+// ImageActualSize says "Actual Size"
+// in the language of msgs.
+func (msgs Messages) ImageActualSize() string {
+	return Catalog.Format(msgs.locale, "imageActualSize", nil)
+}
+
 // ViewerWrap says "Wrap Lines"
 // in the language the app shows.
 func ViewerWrap() string { return In(i18n.Locale()).ViewerWrap() }

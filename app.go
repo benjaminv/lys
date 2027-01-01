@@ -206,7 +206,8 @@ type App struct {
 	previewShown bool
 	arrived      map[string]bool
 	copyText     string
-	peek         peek // the image a path Command hovers shows
+	peek         peek              // the image a path Command hovers shows
+	thumbs       map[string]*thumb // of images paths printed in panes name
 	// from is the host whose program asked for the action being run (kero
 	// do), nil for the user's.
 	from   *host

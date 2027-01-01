@@ -80,9 +80,15 @@ type fileView struct {
 	// gone, large and binary say why it shows no text: there is no file
 	// there any more, or one too large, or one that isn't text.
 	gone, large, binary bool
-	busy                bool
-	stamp               string
-	fetched             time.Time
+	// img is the picture of an image file (isImage), which shows in
+	// place of text: zoom is its scale, 0 to fit the viewer.
+	img     *ui.Bitmap
+	zoom    float32
+	scroll  ui.ScrollState
+	box     ui.Rect // the viewer's room for the picture, as last laid out
+	busy    bool
+	stamp   string
+	fetched time.Time
 }
 
 // maxView bounds the files the viewer shows as text.
@@ -236,31 +242,7 @@ func (a *App) filesSide(c *ui.Context, pal *palette, s *proto.Session) {
 			row.Drag(fileDrag{host: h.name, path: it.path})
 			a.dropTarget(row, pal, pid, it.path)
 		default:
-			row := a.treeEntry(c, pal, it, it.path == shown, func() {
-				s := a.session(sid)
-				if s == nil {
-					return
-				}
-				v := a.side.views[sid]
-				if v != nil && v.file != nil && v.file.path == it.path {
-					a.openView(s, sideFiles, nil) // the one it shows
-					a.focusViewer()
-					return
-				}
-				// In the place of the one it shows, saved first.
-				var ts []editTarget
-				if v != nil && v.file != nil {
-					if t := a.fileTarget(v.file); t.dirty() {
-						ts = append(ts, t)
-					}
-				}
-				a.askToSave(ts, func() {
-					if s := a.session(sid); s != nil {
-						a.openView(s, sideFiles, &fileView{pane: pid, path: it.path, rel: it.rel})
-						a.focusViewer()
-					}
-				})
-			})
+			row := a.treeEntry(c, pal, it, it.path == shown, func() { a.viewFile(sid, pid, it.path, it.rel) })
 			row.ContextMenu(func(m *ui.Menu) { a.entryMenu(m, s, pid, it) })
 			row.Drag(fileDrag{host: h.name, path: it.path})
 			a.dropTarget(row, pal, pid, it.parent)
@@ -331,6 +313,33 @@ func (a *App) fetchDir(h *host, dir string, ignored bool, stamp string) *dirList
 	return l
 }
 
+// viewFile opens a session's viewer on a file of a pane's host: path, which
+// the header shows as rel; in place of the one it shows, saved first.
+func (a *App) viewFile(sid, pid, path, rel string) {
+	s := a.session(sid)
+	if s == nil {
+		return
+	}
+	v := a.side.views[sid]
+	if v != nil && v.file != nil && v.file.path == path && a.hostOf(v.file.pane) == a.hostOf(pid) {
+		a.openView(s, sideFiles, nil) // the one it shows
+		a.focusViewer()
+		return
+	}
+	var ts []editTarget
+	if v != nil && v.file != nil {
+		if t := a.fileTarget(v.file); t.dirty() {
+			ts = append(ts, t)
+		}
+	}
+	a.askToSave(ts, func() {
+		if s := a.session(sid); s != nil {
+			a.openView(s, sideFiles, &fileView{pane: pid, path: path, rel: rel})
+			a.focusViewer()
+		}
+	})
+}
+
 // fileViewer is the viewer of a file of Files: its text, which it reads
 // again as the worktree changes, and every few seconds while an agent
 // works, while the user has no edits of it to save.
@@ -354,8 +363,16 @@ func (a *App) fileViewer(c *ui.Context, pal *palette, s *proto.Session, fv *file
 		if dir = strings.TrimSuffix(dir, "/"); dir != "" {
 			ui.Text(c, dir).FontSize(13).TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0).Tooltip(fv.path)
 		}
+		if fv.img != nil && !fv.gone {
+			pw, ph := fv.img.Size()
+			ui.Text(c, itoa(pw)+" × "+itoa(ph)).FontSize(12.5).FontFeatures("tnum").TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(4).MinWidth(0)
+		}
 	}, func() {
-		a.wrapButton(c, pal)
+		if fv.img != nil && !fv.gone {
+			a.zoomButtons(c, pal, fv)
+		} else {
+			a.wrapButton(c, pal)
+		}
 		if !h.remote() && !fv.gone {
 			full := fv.path
 			iconButton(c, "open", openFileIcon, locales.ChangesOpenFile(), pal, func() { openPath(full) })
@@ -366,9 +383,11 @@ func (a *App) fileViewer(c *ui.Context, pal *palette, s *proto.Session, fv *file
 		a.sideMessage(c, pal, locales.FilesGone(), fv.rel)
 	case fv.large:
 		a.sideMessage(c, pal, locales.ChangesTooLarge(), "")
+	case fv.img != nil:
+		a.imageViewer(c, pal, fv)
 	case fv.binary:
 		a.sideMessage(c, pal, locales.ChangesBinary(), "")
-	case fv.st == nil && fv.err != "":
+	case fv.st == nil && fv.err != "" && fv.img == nil:
 		a.sideMessage(c, pal, locales.FilesCantReadFile(), fv.err)
 	case fv.st == nil:
 		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
@@ -385,14 +404,27 @@ func (a *App) fileViewer(c *ui.Context, pal *palette, s *proto.Session, fv *file
 // its first, else as an edit, so that it stays scrolled where it was.
 func (a *App) loadFile(cl *client.Client, fv *fileView, stamp string) {
 	fv.busy = true
+	image, limit := isImage(fv.path), int64(maxView)
+	if image {
+		limit = maxImage
+	}
+	prev, had := fv.hash, fv.img != nil
 	go func() {
 		var st proto.FSStat
 		var data []byte
 		err := cl.Call("fs.stat", proto.FSStatParams{Path: fv.path}, &st)
-		if err == nil && st.Exists && !st.Dir && st.Size <= maxView {
+		if err == nil && st.Exists && !st.Dir && st.Size <= limit {
 			var r proto.FSRead
-			err = cl.Call("fs.read", proto.FSReadParams{Path: fv.path, Max: maxView}, &r)
+			err = cl.Call("fs.read", proto.FSReadParams{Path: fv.path, Max: limit}, &r)
 			data = r.Data
+		}
+		// An image decodes here, again only once it changed.
+		var bm *ui.Bitmap
+		hash := ""
+		if image && err == nil && len(data) > 0 {
+			if hash = git.Hash(data); hash != prev || !had {
+				bm, _ = ui.DecodeBitmap(data)
+			}
 		}
 		a.update(func() {
 			fv.busy, fv.fetched, fv.stamp = false, time.Now(), stamp
@@ -402,7 +434,17 @@ func (a *App) loadFile(cl *client.Client, fv *fileView, stamp string) {
 			}
 			fv.err = ""
 			fv.gone = !st.Exists || st.Dir
-			fv.large = !fv.gone && st.Size > maxView
+			fv.large = !fv.gone && st.Size > limit
+			if image && !fv.gone && !fv.large && hash != "" {
+				if bm != nil {
+					fv.img, fv.hash = bm, hash
+				}
+				if fv.img != nil && fv.hash == hash {
+					fv.binary = false
+					return
+				}
+			}
+			fv.img = nil
 			fv.binary = !fv.gone && !fv.large && isBinary(data)
 			if fv.gone || fv.large || fv.binary {
 				return

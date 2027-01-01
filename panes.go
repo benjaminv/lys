@@ -800,6 +800,7 @@ func (a *App) paneTerminal(c *ui.Context, pal *palette, s *proto.Session, p *pro
 		case e != nil && e.term != nil:
 			ref := a.paneRef(p.ID)
 			termAccess(terminal.View(c.Key("term"), e.term).Fill().Bind(ref), e.term, ref.Focused(c))
+			a.imageThumbs(c, pal, s, p, e.term)
 			if link, isPath, at := e.term.HoveredLink(); isPath {
 				a.imagePeek(p.ID, link, at, ref.Bounds(c))
 			} else if path, ok := filePeekPath(link, a.hostOf(p.ID).windows()); ok {
