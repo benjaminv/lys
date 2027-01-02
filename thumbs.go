@@ -592,9 +592,10 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	a.bindMarks(p.ID, paths)
 	h := a.hostOf(p.ID)
 	// A program laying out its own screen gets no cards; tmux, which
-	// shows its panes on the alternate screen too, does, but not in a
-	// window split into panes, which a room would span.
-	if g.AltScreen && p.Tmux == "" || h.tmuxSplit(p) {
+	// shows its panes on the alternate screen too, does while a coding
+	// agent runs in it, not an editor or a pager, but not in a window
+	// split into panes, which a room would span.
+	if g.AltScreen && (p.Tmux == "" || p.Agent == "") || h.tmuxSplit(p) {
 		term.SetGaps(nil)
 		delete(a.cards, p.ID)
 		return
@@ -1015,7 +1016,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		rows := hintRows
 		below := row + 1
-		if below >= len(g.Ends)-g.Footer || g.Ends[below]+1 > g.Cols-len(ims)*hintCols || slices.ContainsFunc(gaps, func(gp terminal.Gap) bool { return gp.Row == row }) {
+		if below >= len(g.Ends)-g.Footer || g.Ends[below]+1 > g.Cols-len(ims)*hintCols || len(hinted[below]) > 0 || slices.ContainsFunc(gaps, func(gp terminal.Gap) bool { return gp.Row == row }) {
 			rows = 1
 		}
 		ht := float32(rows)*g.CellH - 2*hintPad
@@ -1069,6 +1070,14 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		b := ui.ButtonBase(c.Key(key)).Absolute().Left(rc.X).Top(rc.Y).Size(rc.W, rc.H).
 			Radius(radius).Border(1, pal.divider).Background(pal.chip).Clip().Label(locales.ImageOpenThumb(name)).Tooltip(name)
+		// The wheel over a card scrolls the pane under it.
+		b.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind != ui.InputScroll {
+				return false
+			}
+			ev.X, ev.Y = ev.X+rc.X, ev.Y+rc.Y
+			return term.Scroll(ev)
+		})
 		if b.Clicked() && idx >= 0 {
 			a.defer_(func() { a.openLightbox(sid, pid, path, idx) })
 		}

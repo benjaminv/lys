@@ -471,7 +471,8 @@ func TestCardsReadOnlyWhatFits(t *testing.T) {
 }
 
 // On the alternate screen a pane's program lays out its own screen: no
-// cards; but tmux shows its panes there, which get them.
+// cards; but tmux shows its panes there, which get them while a coding
+// agent runs, not an editor or a pager.
 func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
 	a := testApp(t)
 	s := &a.st.Sessions[0]
@@ -488,8 +489,9 @@ func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
 	term.Feed([]byte("\x1b[?1049hsaved shot.png\r\nnext\r\n"))
 	a.terms["a"] = &termEntry{term: term}
 	tt := ui.NewTester(a.view, 1100, 640)
-	for _, tmux := range []string{"", "board:3"} {
-		s.Panes[0].Tmux = tmux
+	for _, c := range []struct{ tmux, agent string }{{"", ""}, {"board:3", ""}, {"board:3", "claude"}} {
+		tmux := c.tmux
+		s.Panes[0].Tmux, s.Panes[0].Agent = c.tmux, c.agent
 		tt.Frame()
 		tt.Frame()
 		for _, th := range a.thumbs {
@@ -498,8 +500,8 @@ func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		_, ok := tt.Find(locales.ImageOpenThumb("shot.png"))
-		if ok != (tmux != "") {
-			t.Errorf("tmux %q: a card shows %v", tmux, ok)
+		if ok != (tmux != "" && c.agent != "") {
+			t.Errorf("tmux %q, agent %q: a card shows %v", tmux, c.agent, ok)
 		}
 	}
 }
@@ -509,7 +511,7 @@ func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
 func TestFourPastesBind(t *testing.T) {
 	a := testApp(t)
 	s := &a.st.Sessions[0]
-	s.Panes[0].Tmux = "board:3"
+	s.Panes[0].Tmux, s.Panes[0].Agent = "board:3", "claude"
 	dir := t.TempDir()
 	var ps []string
 	for i := range 4 {
@@ -671,7 +673,7 @@ func TestMarksCardOncePerImage(t *testing.T) {
 func TestCardsTmuxFooter(t *testing.T) {
 	a := testApp(t)
 	s := &a.st.Sessions[0]
-	s.Panes[0].Tmux = "board:3"
+	s.Panes[0].Tmux, s.Panes[0].Agent = "board:3", "claude"
 	dir := t.TempDir()
 	one := filepath.Join(dir, "paste-1.png")
 	if err := os.WriteFile(one, pngOf(60, 30), 0o600); err != nil {
@@ -824,7 +826,7 @@ func TestCardsTopLineDoesNotShrink(t *testing.T) {
 func TestCmdHoverWithCards(t *testing.T) {
 	a := testApp(t)
 	s := &a.st.Sessions[0]
-	s.Panes[0].Tmux = "board:3"
+	s.Panes[0].Tmux, s.Panes[0].Agent = "board:3", "claude"
 	dir := t.TempDir()
 	s.Panes[0].Dir = dir
 	shotPath, pasted := filepath.Join(dir, "shot.png"), filepath.Join(dir, "paste-1.png")
@@ -1334,7 +1336,7 @@ func TestPasteBelowGroupShowsPreview(t *testing.T) {
 	a, ps := marksApp(t, 3)
 	delete(a.marks["a"], "[Image #3]")
 	s := &a.st.Sessions[0]
-	s.Panes[0].Tmux = "board:3"
+	s.Panes[0].Tmux, s.Panes[0].Agent = "board:3", "claude"
 	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
 	if err != nil {
 		t.Fatal(err)
@@ -1495,5 +1497,54 @@ func TestPruneThumbsByBytes(t *testing.T) {
 	}
 	if total > thumbBudget || a.thumbs["now"] == nil || a.thumbs["k"+itoa(n-1)] == nil || a.thumbs["k0"] != nil {
 		t.Errorf("%d bytes kept of %d, now kept %v, newest kept %v, oldest kept %v", total, thumbBudget, a.thumbs["now"] != nil, a.thumbs["k"+itoa(n-1)] != nil, a.thumbs["k0"] != nil)
+	}
+}
+
+// The wheel over a card scrolls the pane under it, as over its text.
+func TestWheelOverCard(t *testing.T) {
+	a := testApp(t)
+	var b strings.Builder
+	for i := range 120 {
+		b.WriteString("line " + itoa(i) + "\r\n")
+	}
+	b.WriteString("  › [image] /p/shot.png (1KB)\r\n\r\n$ ")
+	tt, term := cardsTerm(t, a, 1000, b.String())
+	c, ok := tt.Find(locales.ImageOpenThumb("shot.png"))
+	if !ok {
+		t.Fatal("no card")
+	}
+	row := func() int {
+		ps, _ := term.ScreenPaths()
+		for _, p := range ps {
+			if p.Path == "/p/shot.png" {
+				return p.Row
+			}
+		}
+		return -1
+	}
+	before := row()
+	tt.Wheel(c.X+c.W/2, c.Y+c.H/2, 0, -300)
+	tt.Frame()
+	tt.Frame()
+	if after := row(); after == before {
+		t.Errorf("the path stays on row %d after the wheel over its card", before)
+	}
+}
+
+// Hints on lines one under another are one row tall each, not covering
+// each other.
+func TestHintsOneUnderAnother(t *testing.T) {
+	a := testApp(t)
+	tt, _ := cardsTerm(t, a, 1000, "\x1b[?25l/p/a.png\r\n/p/b.png\r\n/p/c.png\r\n\r\ndone")
+	var rs []ui.Rect
+	for _, n := range []string{"a.png", "b.png", "c.png"} {
+		r, ok := tt.Find(locales.ImageOpenThumb(n))
+		if !ok {
+			t.Fatalf("no hint for %s", n)
+		}
+		rs = append(rs, r)
+	}
+	if rs[0].Y+rs[0].H > rs[1].Y || rs[1].Y+rs[1].H > rs[2].Y {
+		t.Errorf("hints overlap: %+v", rs)
 	}
 }
