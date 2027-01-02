@@ -411,3 +411,37 @@ func TestCardsReadOnlyWhatFits(t *testing.T) {
 		t.Errorf("read %d images of %d lines, want at most %d", n, rows, most)
 	}
 }
+
+// On the alternate screen a pane's program lays out its own screen: no
+// cards; but tmux shows its panes there, which get them.
+func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	dir := t.TempDir()
+	s.Panes[0].Dir = dir
+	if err := os.WriteFile(filepath.Join(dir, "shot.png"), pngOf(60, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Feed([]byte("\x1b[?1049hsaved shot.png\r\nnext\r\n"))
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 640)
+	for _, tmux := range []string{"", "board:3"} {
+		s.Panes[0].Tmux = tmux
+		tt.Frame()
+		tt.Frame()
+		for _, th := range a.thumbs {
+			th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, "shot.png"), thumbBitmap(pngOf(60, 30), nil)
+		}
+		tt.Frame()
+		tt.Frame()
+		_, ok := tt.Find(locales.ImageOpenThumb("shot.png"))
+		if ok != (tmux != "") {
+			t.Errorf("tmux %q: a card shows %v", tmux, ok)
+		}
+	}
+}

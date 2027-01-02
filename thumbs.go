@@ -362,7 +362,9 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		return
 	}
 	a.bindMarks(p.ID, paths)
-	if g.AltScreen {
+	// A program laying out its own screen gets no cards; tmux, which
+	// shows its panes on the alternate screen too, does.
+	if g.AltScreen && p.Tmux == "" {
 		term.SetGaps(nil)
 		return
 	}
