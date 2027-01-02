@@ -202,16 +202,19 @@ const (
 
 // lineEnd is the last row of the line that row is on: the rows after it
 // go on with it while the one before reaches about the grid's width, as a
-// line a program wraps does.
+// line a program wraps does, up to 8 more, never onto a rule or a box's
+// edge.
 func lineEnd(g terminal.ScreenGrid, row int) int {
 	slack := max(12, g.Cols/8)
-	for r := row; r+1 < len(g.Ends) && r-row < 8; r++ {
-		if g.Ends[r] < g.Cols-slack || g.Ends[r+1] == 0 {
-			return r
+	rule := func(r int) bool { return r < len(g.Rules) && g.Rules[r] }
+	end := row
+	for end+1 < len(g.Ends) && end-row < 8 {
+		if g.Ends[end] < g.Cols-slack || g.Ends[end+1] == 0 || rule(end) || rule(end+1) {
+			break
 		}
-		row = r + 1
+		end++
 	}
-	return row
+	return end
 }
 
 // layoutCards places n cards side by side in a line's room under row, from
@@ -348,8 +351,8 @@ func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 
 // imageThumbs marks the paths of images a pane's terminal shows, and the
 // placeholders of images pasted into an agent there, and shows their
-// cards in a row the terminal makes room for under each line: each image
-// once, at its first place, the lowest lines first, moving at most half
+// cards in a row the terminal makes room for under each line: each
+// placeholder once, at its first place, the lowest lines first, moving at most half
 // the pane out of view. A click shows the image large over the window, and Command over
 // a card shows it larger, as over a path.
 func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *proto.Pane, term *terminal.Terminal, termBox ui.Rect) {
@@ -359,11 +362,16 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		return
 	}
 	a.bindMarks(p.ID, paths)
+	if g.AltScreen {
+		term.SetGaps(nil)
+		return
+	}
 	h := a.hostOf(p.ID)
 	sid, pid := s.ID, p.ID
 	type image struct {
-		sp terminal.ScreenPath
-		th *thumb
+		sp   terminal.ScreenPath
+		link string
+		th   *thumb
 	}
 	slices.SortStableFunc(paths, func(x, y terminal.ScreenPath) int {
 		if x.Row != y.Row {
@@ -373,7 +381,6 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	})
 	lines := map[int][]image{}
 	var ends []int
-	seen := map[string]bool{}
 	for _, sp := range paths {
 		link := sp.Path
 		if sp.Mark {
@@ -384,31 +391,68 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		if !isImage(lineSuffix.ReplaceAllString(link, "")) {
 			continue
 		}
-		th := a.thumbFor(h, pid, link)
-		if th.none || th.path == "" || th.bm == nil || seen[th.path] {
-			continue
-		}
-		seen[th.path] = true
 		end := lineEnd(g, sp.EndRow)
 		if _, ok := lines[end]; !ok {
 			ends = append(ends, end)
 		}
-		lines[end] = append(lines[end], image{sp, th})
+		lines[end] = append(lines[end], image{sp: sp, link: link})
 	}
-	// Room from the lowest line up, while the line's first row stays in
-	// the pane and the rows moved out of it take at most half of it.
+	// From the lowest line up, while the line's first row stays in the
+	// pane and the rows moved out of it take at most half of it: only
+	// these lines' images are read. A line whose images are still read
+	// counts as if shown, so that no more are read above it.
 	slices.Sort(ends)
 	budget := float32(len(g.Ends)) * g.CellH / 2
 	var gaps []terminal.Gap
+	var placed []int
 	for i := len(ends) - 1; i >= 0; i-- {
-		g.Gaps = append(gaps, terminal.Gap{Row: ends[i], Height: thumbRow})
-		top := lines[ends[i]][0].sp.Row
-		if g.Lift(0) > budget || g.Lift(top) > float32(top)*g.CellH {
-			ends = ends[i+1:]
+		end := lines[ends[i]]
+		first := end[0].sp
+		g.Gaps = append(gaps, terminal.Gap{Row: ends[i], Height: thumbRow, Path: first.Path, PathRow: first.EndRow})
+		if g.Lift(0) > budget || g.Lift(first.Row) > float32(first.Row)*g.CellH {
 			break
 		}
-		gaps = g.Gaps
+		var shown []image
+		waiting := false
+		for _, im := range end {
+			im.th = a.thumbFor(h, pid, im.link)
+			switch {
+			case im.th.bm != nil && im.th.path != "":
+				shown = append(shown, im)
+			case !im.th.none:
+				waiting = true
+			}
+		}
+		lines[ends[i]] = shown
+		if len(shown) > 0 {
+			gaps = g.Gaps
+			placed = append(placed, ends[i])
+		} else if waiting {
+			gaps = g.Gaps
+		}
 	}
+	// Claude Code repeats a placeholder under the message: one card, at
+	// the first line given room; a line left with none gives its room up.
+	slices.Reverse(placed)
+	seen := map[string]bool{}
+	ends = ends[:0]
+	for _, end := range placed {
+		kept := lines[end][:0]
+		for _, im := range lines[end] {
+			if im.sp.Mark && seen[im.sp.Path] {
+				continue
+			}
+			seen[im.sp.Path] = im.sp.Mark
+			kept = append(kept, im)
+		}
+		lines[end] = kept
+		if len(kept) > 0 {
+			ends = append(ends, end)
+		}
+	}
+	gaps = slices.DeleteFunc(gaps, func(gp terminal.Gap) bool {
+		return len(lines[gp.Row]) == 0
+	})
 	slices.Reverse(gaps)
 	term.SetGaps(gaps)
 	g.Gaps = gaps

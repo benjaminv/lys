@@ -142,6 +142,21 @@ func TestLineEndAndCards(t *testing.T) {
 			t.Errorf("the line of row %d ends on %d, want %d", c.row, got, c.end)
 		}
 	}
+	// Never onto a rule or a box's edge, as under a line typed in Claude
+	// Code's input box; and at most 8 rows on.
+	g.Ends, g.Rules = []int{100, 95, 100, 14}, []bool{false, false, true, false}
+	if got := lineEnd(g, 1); got != 1 {
+		t.Errorf("a full line over a rule ends on %d, want 1", got)
+	}
+	g.Rules = nil
+	g.Ends = make([]int, 20)
+	for i := range g.Ends {
+		g.Ends[i] = 100
+	}
+	if got := lineEnd(g, 0); got != 8 {
+		t.Errorf("20 full rows join to %d, want 8", got)
+	}
+	g.Ends = []int{95, 100, 40, 0, 20, 30, 99}
 	rects := layoutCards(g, 0, 20)
 	if len(rects) != 7 {
 		t.Fatalf("%d cards fit 800 DIPs, want 7", len(rects))
@@ -362,5 +377,37 @@ func TestCardsFullScreenFlows(t *testing.T) {
 	w := rows - 8
 	if last, after := at(g.Cells(w+1, 0, 1)), at(g.Cells(w+2, 0, 1)); c1.Y < last.Y+last.H || after.Y < c1.Y+c1.H {
 		t.Errorf("the wrapped line's card at %+v, want between its last row %+v and the next %+v", c1, last, after)
+	}
+}
+
+// Only the images of the lines that get room are read: a listing of many
+// on a full screen reads those of the lowest lines, not all of them.
+func TestCardsReadOnlyWhatFits(t *testing.T) {
+	a := testApp(t)
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 640)
+	tt.Frame()
+	_, rows := term.Size()
+	var b strings.Builder
+	for i := range rows + 40 {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString("pic-" + itoa(i) + ".png")
+	}
+	term.Feed([]byte(b.String()))
+	tt.Frame()
+	tt.Frame()
+	// Half the pane holds rows*CellH/2 / thumbRow rooms; none is read yet,
+	// so each counts as shown.
+	_, g := term.ScreenPaths()
+	most := int(float32(rows)*g.CellH/2/thumbRow) + 1
+	if n := len(a.thumbs); n == 0 || n > most {
+		t.Errorf("read %d images of %d lines, want at most %d", n, rows, most)
 	}
 }
