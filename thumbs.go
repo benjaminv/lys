@@ -459,6 +459,8 @@ func (a *App) saveMarks(id string) {
 			saved[pid] = savedMarks{At: at, Marks: maps.Clone(ms)}
 		}
 	}
+	marksSeq++
+	seq := marksSeq
 	go func() {
 		b, err := json.Marshal(saved)
 		if err != nil || os.MkdirAll(proto.Dir(), 0o700) != nil {
@@ -466,6 +468,10 @@ func (a *App) saveMarks(id string) {
 		}
 		marksMu.Lock()
 		defer marksMu.Unlock()
+		if seq < marksWrote {
+			return // a later save wrote first
+		}
+		marksWrote = seq
 		tmp := marksPath() + ".tmp"
 		if os.WriteFile(tmp, b, 0o600) == nil {
 			os.Rename(tmp, marksPath())
@@ -473,8 +479,13 @@ func (a *App) saveMarks(id string) {
 	}()
 }
 
-// marksMu keeps writes of the saved placeholders in turn.
-var marksMu sync.Mutex
+// marksMu keeps writes of the saved placeholders in turn, the latest
+// last: marksSeq numbers saves (main thread), marksWrote the last written.
+var (
+	marksMu    sync.Mutex
+	marksSeq   int
+	marksWrote int
+)
 
 // imageThumbs marks the paths of images a pane's terminal shows, and the
 // placeholders of images pasted into an agent there, and shows their
@@ -508,6 +519,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	type image struct {
 		sp   terminal.ScreenPath
 		link string
+		file string // the file, once found, else link
 		th   *thumb
 	}
 	slices.SortStableFunc(paths, func(x, y terminal.ScreenPath) int {
@@ -540,9 +552,14 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		if _, ok := all[end]; !ok {
 			ends = append(ends, end)
 		}
-		all[end] = append(all[end], image{sp: sp, link: link})
-		if !slices.Contains(occurs[link], end) {
-			occurs[link] = append(occurs[link], end)
+		im := image{sp: sp, link: link, file: link}
+		// A file named two ways, relative and absolute, is one.
+		if th := a.thumbs[thumbKey(h, dir, link)]; th != nil && th.path != "" {
+			im.file = th.path
+		}
+		all[end] = append(all[end], im)
+		if !slices.Contains(occurs[im.file], end) {
+			occurs[im.file] = append(occurs[im.file], end)
 		}
 	}
 	slices.Sort(ends)
@@ -557,7 +574,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		out := map[int][]image{}
 		for end, imgs := range all {
 			for _, im := range imgs {
-				if at[im.link] != end || slices.ContainsFunc(out[end], func(o image) bool { return o.link == im.link }) {
+				if at[im.file] != end || slices.ContainsFunc(out[end], func(o image) bool { return o.file == im.file }) {
 					continue
 				}
 				out[end] = append(out[end], im)
@@ -656,8 +673,8 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		return gaps, rooms
 	}
 	// Cards stay large: every line that may get room at the largest scale
-	// down to three quarters that gives it; else the newest two, else the
-	// newest; smaller only for a pane too short for one.
+	// down to three quarters that gives it; else the newest two, down to
+	// half; else the newest; smaller only for a pane too short for one.
 	fits := map[float32]int{}
 	for _, k := range cardScales {
 		_, got := layout(k)
@@ -675,7 +692,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		return false
 	}
 	_ = pick(func(k float32) bool { return k >= 0.75 && fits[k] >= most }) ||
-		pick(func(k float32) bool { return k >= 0.75 && fits[k] >= min(2, most) }) ||
+		pick(func(k float32) bool { return k >= 0.5 && fits[k] >= min(2, most) }) ||
 		pick(func(k float32) bool { return fits[k] >= 1 })
 	gaps, rooms := layout(sc)
 	slices.Reverse(gaps)
@@ -699,7 +716,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		for i, im := range r.shown {
 			sp, th := im.sp, im.th
 			rc := ui.Rect{X: box.X + rects[i].X, Y: box.Y + dy + rects[i].Y, W: rects[i].W, H: rects[i].H}
-			key := "thumb-" + im.link
+			key := "thumb-" + im.file
 			line := func(k string, row, col0, col1 int) {
 				at := g.Cells(row, col0, col1)
 				ui.Box(c.Key(key+k)).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().

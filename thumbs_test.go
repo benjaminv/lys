@@ -1078,3 +1078,35 @@ func TestMarksSaved(t *testing.T) {
 		t.Errorf("loaded %q, want /p/x.png", got)
 	}
 }
+
+// A file named relative on one line and absolute on another gets one card.
+func TestCardOncePerFileTwoWays(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	a.st.Sessions[0].Panes[0].Dir = dir
+	p := filepath.Join(dir, "real.png")
+	if err := os.WriteFile(p, pngOf(60, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt, term := cardsTerm(t, a, 1400, "\x1b[?25lsee real.png\r\n\r\n  > [image] "+p+"\r\n\r\ndone")
+	for k, th := range a.thumbs {
+		th.path = p
+		_ = k
+	}
+	tt.Frame()
+	tt.Frame()
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 0 {
+		t.Errorf("rooms %+v, want under row 0 only", g.Gaps)
+	}
+}
+
+// Two image lines in a middling pane both keep cards, at half size if
+// need be, rather than the older going without.
+func TestCardsTwoLinesMidPane(t *testing.T) {
+	a := testApp(t)
+	_, term := cardsTerm(t, a, 900, "\x1b[?25lone /p/a.png\r\n\r\ntwo /p/b.png\r\n\r\ndone")
+	if _, g := term.ScreenPaths(); len(g.Gaps) != 2 {
+		t.Errorf("rooms %+v, want both lines", g.Gaps)
+	}
+}
