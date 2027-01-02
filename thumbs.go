@@ -41,9 +41,9 @@ type thumb struct {
 }
 
 const (
-	thumbPixels  = 1600     // a thumbnail's longer side, in pixels: a card's, at 2x
-	thumbBytes   = 16 << 20 // the largest file of this machine read for one
-	thumbRemote  = 16 << 20 // of a host, whose reply shares its connection
+	thumbPixels  = 2 * cardSent // a thumbnail's longer side, in pixels: the widest card's, at 2x
+	thumbBytes   = 16 << 20     // the largest file of this machine read for one
+	thumbRemote  = 16 << 20     // of a host, whose reply shares its connection
 	thumbRecheck = 3 * time.Second
 	thumbLoads   = 3        // files read for thumbnails at once
 	maxPixels    = 64 << 20 // the most pixels an image decodes with
@@ -197,14 +197,45 @@ func thumbBitmap(data []byte, err error) *ui.Bitmap {
 	return ui.NewBitmap(dst)
 }
 
+// thumbBudget is the most the thumbnails' pixels keep, in bytes.
+const thumbBudget = 256 << 20
+
 // pruneThumbs forgets the thumbnails no pane showed for a minute, once
-// there are many.
+// there are many, and over thumbBudget, those shown longest ago but not
+// just now.
 func (a *App) pruneThumbs() {
-	if len(a.thumbs) < 32 {
+	size := func(th *thumb) int {
+		if th.bm == nil {
+			return 0
+		}
+		w, h := th.bm.Size()
+		return 4 * w * h
+	}
+	total := 0
+	for _, th := range a.thumbs {
+		total += size(th)
+	}
+	if len(a.thumbs) < 32 && total <= thumbBudget {
 		return
 	}
 	for k, th := range a.thumbs {
 		if !th.busy && time.Since(th.used) > time.Minute {
+			total -= size(th)
+			delete(a.thumbs, k)
+		}
+	}
+	if total <= thumbBudget {
+		return
+	}
+	keys := slices.Collect(maps.Keys(a.thumbs))
+	slices.SortFunc(keys, func(x, y string) int { return a.thumbs[x].used.Compare(a.thumbs[y].used) })
+	for _, k := range keys {
+		th := a.thumbs[k]
+		if total <= thumbBudget || time.Since(th.used) < 2*time.Second {
+			break
+		}
+		if !th.busy {
+			total -= size(th)
 			delete(a.thumbs, k)
 		}
 	}
@@ -700,6 +731,11 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	var unhinted []picture
 	for _, im := range imgs {
 		if im.sp.Mark || sent(im) || hintSeen[im.file] {
+			continue
+		}
+		// A path being typed, on the cursor's line, shows nothing until
+		// it is done, or its hint would sit where the next characters go.
+		if g.Cursor && g.CursorRow >= im.sp.Row && g.CursorRow <= lineEnd(g, im.sp.EndRow) {
 			continue
 		}
 		hintSeen[im.file] = true

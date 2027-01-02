@@ -1453,3 +1453,47 @@ func TestHints(t *testing.T) {
 		t.Errorf("on a full row, the preview %+v, %v, rooms %+v: want a preview room", c, ok, g.Gaps)
 	}
 }
+
+// A path being typed, on the cursor's line, shows nothing; once the line
+// is done and the cursor leaves it, its hint shows.
+func TestNoHintWhileTyping(t *testing.T) {
+	a := testApp(t)
+	tt, term := cardsTerm(t, a, 1000, "$ open /p/shot.png")
+	if _, ok := tt.Find(locales.ImageOpenThumb("shot.png")); ok {
+		t.Error("a hint on the line being typed")
+	}
+	if _, g := term.ScreenPaths(); len(g.Gaps) != 0 {
+		t.Errorf("rooms %+v on the line being typed", g.Gaps)
+	}
+	term.Feed([]byte("\r\n$ "))
+	tt.Frame()
+	tt.Frame()
+	readAll(a)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find(locales.ImageOpenThumb("shot.png")); !ok {
+		t.Error("no hint once the line is done")
+	}
+}
+
+// Over thumbBudget, the thumbnails shown longest ago go, not those shown
+// just now.
+func TestPruneThumbsByBytes(t *testing.T) {
+	a := testApp(t)
+	a.thumbs = map[string]*thumb{}
+	bm := pic(2, 1) // 1600 × 800, 5 MB
+	n := thumbBudget/(4*1600*800) + 8
+	for i := range n {
+		a.thumbs["k"+itoa(i)] = &thumb{bm: bm, used: time.Now().Add(-time.Duration(n-i) * time.Second)}
+	}
+	a.thumbs["now"] = &thumb{bm: bm, used: time.Now()}
+	a.pruneThumbs()
+	total := 0
+	for _, th := range a.thumbs {
+		w, h := th.bm.Size()
+		total += 4 * w * h
+	}
+	if total > thumbBudget || a.thumbs["now"] == nil || a.thumbs["k"+itoa(n-1)] == nil || a.thumbs["k0"] != nil {
+		t.Errorf("%d bytes kept of %d, now kept %v, newest kept %v, oldest kept %v", total, thumbBudget, a.thumbs["now"] != nil, a.thumbs["k"+itoa(n-1)] != nil, a.thumbs["k0"] != nil)
+	}
+}
