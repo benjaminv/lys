@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"image"
 	"maps"
@@ -231,7 +232,15 @@ const (
 	previewRows = 3
 	previewPad  = 4
 	previewWide = 2.4
-	cardAspect  = 4.0 / 3 // a picture's shape while it is read
+	// An image Claude sent shows large, as a prompt's, one at most cardSent
+	// wide.
+	cardSent = 576
+	// An image Claude read shows as a hint at the right end of its path's
+	// line, over blank cells, as Claude's app shows one at a tool's line:
+	// hintRows tall where the row under it is blank there too, else one.
+	hintRows   = 2
+	hintPad    = 2
+	cardAspect = 4.0 / 3 // a picture's shape while it is read
 )
 
 var cardScales = []float32{1, 0.75, 0.5, 0.375}
@@ -656,13 +665,59 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		groups = append(groups, gr)
 	}
+	// An image Claude sent: Claude Code shows "[image] <path>" lines, one
+	// after another for several, shown large under the last.
+	sent := func(im picture) bool { return !im.sp.Mark && strings.HasSuffix(im.sp.Lead, "[image]") }
+	for k := 0; k < len(imgs); {
+		if !sent(imgs[k]) {
+			k++
+			continue
+		}
+		gr := &msgGroup{top: imgs[k].sp.Row, bottom: imgs[k].sp.EndRow, sent: true}
+		for ; k < len(imgs) && sent(imgs[k]) && imgs[k].sp.Row <= gr.bottom+1; k++ {
+			gr.bottom = max(gr.bottom, imgs[k].sp.EndRow)
+			if !slices.ContainsFunc(gr.imgs, func(o picture) bool { return o.file == imgs[k].file }) {
+				gr.imgs = append(gr.imgs, imgs[k])
+			}
+		}
+		gr.row = gr.bottom
+		gr.cut = gr.top <= firstRow
+		for _, im := range gr.imgs {
+			grouped[im.file] = true
+		}
+		groups = append(groups, gr)
+	}
+	slices.SortFunc(groups, func(x, y *msgGroup) int { return x.top - y.top })
+	width := float32(g.Cols) * g.CellW
+	// A path a program printed shows as a hint at its line's right end,
+	// each file once, at its first line, where the last row's cells it
+	// may take are blank; decided before it is read, so that no row moves
+	// when it is. Where they are not, it shows as a preview.
+	hintH := hintRows*g.CellH - 2*hintPad
+	hintCols := int(math.Ceil(float64((hintH*previewWide + hintPad) / g.CellW)))
+	hinted := map[int][]picture{}
+	hintSeen := map[string]bool{}
+	var unhinted []picture
+	for _, im := range imgs {
+		if im.sp.Mark || sent(im) || hintSeen[im.file] {
+			continue
+		}
+		hintSeen[im.file] = true
+		hinted[im.sp.EndRow] = append(hinted[im.sp.EndRow], im)
+	}
+	for row, ims := range hinted {
+		if g.Ends[row]+1 > g.Cols-len(ims)*hintCols {
+			unhinted = append(unhinted, ims...)
+			delete(hinted, row)
+		}
+	}
 	// What else shows, a path a program printed, a placeholder not sent,
 	// shows as a small preview, each file once, under its first line; none
 	// for a file a message's group shows.
 	previews := map[int][]picture{}
 	seen := map[string]bool{}
 	for _, im := range imgs {
-		if grouped[im.file] || seen[im.file] {
+		if grouped[im.file] || seen[im.file] || !im.sp.Mark && !slices.ContainsFunc(unhinted, func(o picture) bool { return o.sp == im.sp }) {
 			continue
 		}
 		seen[im.file] = true
@@ -680,6 +735,9 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	for _, ims := range previews {
 		order = append(order, ims...)
 	}
+	for _, ims := range hinted {
+		order = append(order, ims...)
+	}
 	slices.SortStableFunc(order, func(x, y picture) int { return y.sp.Row - x.sp.Row })
 	read := map[string]bool{}
 	for _, im := range order {
@@ -692,7 +750,6 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 	}
 	th := func(im picture) *thumb { return a.thumbs[thumbKey(h, dir, im.link)] }
-	width := float32(g.Cols) * g.CellW
 	rowH := previewRows*g.CellH - 2*previewPad
 	// A line's previews: those of files found, or the room would open for
 	// what is no image; one whose file reads as no picture keeps its room
@@ -736,14 +793,18 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return out, len(out) > 0
 	}
-	groupRoom := func(ims []picture, cut bool, sc float32) (float32, []ui.Rect) {
+	groupRoom := func(ims []picture, cut, sentImgs bool, sc float32) (float32, []ui.Rect) {
 		n := len(ims)
 		if cut {
 			n = max(n, 2)
 		}
+		cw := width
+		if sentImgs && n == 1 {
+			cw = min(width, cardSent*sc)
+		}
 		sizes := make([][2]float32, len(ims))
 		for i, im := range ims {
-			w, ht := cardFor(im.th, n, sc, width)
+			w, ht := cardFor(im.th, n, sc, cw)
 			sizes[i] = [2]float32{w, ht}
 		}
 		rects, ht := flowCards(sizes, width, imgPad)
@@ -758,7 +819,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		row, first int
 		height     float32
 		grp, prv   []picture
-		cut        bool
+		cut, sent  bool
 		at         terminal.ScreenPath
 	}
 	fits := func(rooms map[int]*room) bool {
@@ -777,7 +838,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return true
 	}
-	add := func(rooms map[int]*room, row, first int, ht float32, grp, prv []picture, cut bool, at terminal.ScreenPath) bool {
+	add := func(rooms map[int]*room, row, first int, ht float32, grp, prv []picture, cut, sentImgs bool, at terminal.ScreenPath) bool {
 		r := rooms[row]
 		had := r
 		if r == nil {
@@ -790,7 +851,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		r.first = min(r.first, first)
 		r.height += ht
-		r.grp, r.prv, r.cut = append(slices.Clone(r.grp), grp...), append(slices.Clone(r.prv), prv...), r.cut || cut
+		r.grp, r.prv, r.cut, r.sent = append(slices.Clone(r.grp), grp...), append(slices.Clone(r.prv), prv...), r.cut || cut, r.sent || sentImgs
 		if fits(rooms) {
 			return true
 		}
@@ -815,7 +876,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			continue
 		}
 		ht, _ := previewRoom(ims)
-		add(rooms, lines[i], ims[0].sp.Row, ht, nil, ims, false, ims[0].sp)
+		add(rooms, lines[i], ims[0].sp.Row, ht, nil, ims, false, false, ims[0].sp)
 	}
 	// Then the messages' images, all at one scale, the largest at which
 	// they all fit; at the least, one that does not shows as previews, or
@@ -835,8 +896,8 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	least := maps.Clone(rooms)
 	var fit []*msgGroup
 	for _, gr := range ready {
-		ht, _ := groupRoom(gr.shown, gr.cut, sc)
-		if add(least, gr.row, gr.row, ht, gr.shown, nil, gr.cut, gr.imgs[0].sp) {
+		ht, _ := groupRoom(gr.shown, gr.cut, gr.sent, sc)
+		if add(least, gr.row, gr.row, ht, gr.shown, nil, gr.cut, gr.sent, gr.imgs[0].sp) {
 			fit = append(fit, gr)
 		}
 	}
@@ -844,8 +905,8 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		try := maps.Clone(rooms)
 		all := true
 		for _, gr := range fit {
-			ht, _ := groupRoom(gr.shown, gr.cut, k)
-			if !add(try, gr.row, gr.row, ht, gr.shown, nil, gr.cut, gr.imgs[0].sp) {
+			ht, _ := groupRoom(gr.shown, gr.cut, gr.sent, k)
+			if !add(try, gr.row, gr.row, ht, gr.shown, nil, gr.cut, gr.sent, gr.imgs[0].sp) {
 				all = false
 				break
 			}
@@ -864,17 +925,17 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			gr.shown[i].sp.Row = gr.row
 		}
 		pht, _ := previewRoom(gr.shown)
-		add(rooms, gr.row, gr.row, pht, nil, gr.shown, false, gr.imgs[0].sp)
+		add(rooms, gr.row, gr.row, pht, nil, gr.shown, false, false, gr.imgs[0].sp)
 	}
 	fits(rooms)
 	gaps := g.Gaps
 	term.SetGapsAbove(gaps, g.Footer)
 	// The cards, in each room the group's above its previews.
 	type card struct {
-		im      picture
-		rc      ui.Rect
-		preview bool
-		row     int
+		im            picture
+		rc            ui.Rect
+		preview, hint bool
+		row           int
 	}
 	var cards []card
 	for _, gp := range gaps {
@@ -882,7 +943,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		box := g.Gap(gp.Row, gp.Height)
 		y := box.Y
 		if len(r.grp) > 0 {
-			ht, rects := groupRoom(r.grp, r.cut, sc)
+			ht, rects := groupRoom(r.grp, r.cut, r.sent, sc)
 			for i, im := range r.grp {
 				rc := rects[i]
 				cards = append(cards, card{im: im, rc: ui.Rect{X: box.X + rc.X, Y: y + rc.Y, W: rc.W, H: rc.H}, row: gp.Row})
@@ -898,12 +959,57 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			}
 		}
 	}
+	// The hints, right-aligned on their rows, moving with them; one hides
+	// with its row out of view, and is one row tall over a room opening
+	// under its row or a row under it not blank there.
+	for row, ims := range hinted {
+		var shown []picture
+		for _, im := range ims {
+			if t := th(im); decoded(t) && t.path != "" {
+				im.th = t
+				shown = append(shown, im)
+			}
+		}
+		if len(shown) == 0 {
+			continue
+		}
+		at := g.Cells(row, 0, g.Cols)
+		if at.Y < g.Y-0.5 {
+			continue
+		}
+		rows := hintRows
+		below := row + 1
+		if below >= len(g.Ends)-g.Footer || g.Ends[below]+1 > g.Cols-len(ims)*hintCols || slices.ContainsFunc(gaps, func(gp terminal.Gap) bool { return gp.Row == row }) {
+			rows = 1
+		}
+		ht := float32(rows)*g.CellH - 2*hintPad
+		x := at.X + at.W - hintPad
+		for i := len(shown) - 1; i >= 0; i-- {
+			w, hh := previewSize(shown[i].th, ht)
+			x -= w
+			cards = append(cards, card{im: shown[i], rc: ui.Rect{X: x, Y: at.Y + hintPad + (ht-hh)/2, W: w, H: hh}, hint: true, row: row})
+			x -= imgGap / 2
+		}
+	}
+	// The slider steps through them in screen order.
+	slices.SortStableFunc(cards, func(x, y card) int {
+		if x.rc.Y != y.rc.Y {
+			return cmp.Compare(x.rc.Y, y.rc.Y)
+		}
+		return cmp.Compare(x.rc.X, y.rc.X)
+	})
 	var shownPaths []cardRef
+	inSlider := map[string]bool{}
 	for _, cd := range cards {
 		im, t, rc := cd.im, cd.im.th, cd.rc
 		key := "thumb-" + itoa(cd.row) + "-" + im.file
 		// The path or placeholder the card is of, underlined.
-		if sp := first[im.file]; sp.Path != "" {
+		sp := first[im.file]
+		if cd.hint {
+			sp = im.sp
+			key = "hint-" + itoa(cd.row) + "-" + im.file
+		}
+		if sp.Path != "" {
 			line := func(k string, row, col0, col1 int) {
 				at := g.Cells(row, col0, col1)
 				ui.Box(c.Key(key+k)).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().
@@ -915,13 +1021,14 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			}
 		}
 		path, name := t.path, pathBase(t.path)
-		idx := -1
-		if t.bm != nil {
+		idx := slices.IndexFunc(shownPaths, func(r cardRef) bool { return r.path == path })
+		if t.bm != nil && !inSlider[path] {
+			inSlider[path] = true
 			idx = len(shownPaths)
 			shownPaths = append(shownPaths, cardRef{path: path, bm: t.bm})
 		}
 		radius := float32(8)
-		if cd.preview {
+		if cd.preview || cd.hint {
 			radius = 4
 		}
 		b := ui.ButtonBase(c.Key(key)).Absolute().Left(rc.X).Top(rc.Y).Size(rc.W, rc.H).
@@ -960,7 +1067,7 @@ type picture struct {
 type msgGroup struct {
 	top, bottom, row int
 	imgs, shown      []picture
-	cut              bool
+	cut, sent        bool
 }
 
 // thumbsShown is how many of the lowest images on a screen are read.

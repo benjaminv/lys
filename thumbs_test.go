@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,13 +95,14 @@ func TestImageThumbnailInPane(t *testing.T) {
 	if a1.Y != a2.Y || a2.X <= a1.X+a1.W-1 || a1.H != a2.H || a1.W < 1.9*a1.H {
 		t.Errorf("the two are not cards in their shape side by side in one row: %+v, %+v", a1, a2)
 	}
-	// Under the line, from the pane's left, with "next" right under them.
+	// Hints at the line's right end, two rows tall over the blank row
+	// under it, moving no row.
 	_, g := term.ScreenPaths()
 	tb, _ := tt.Find("Terminal")
 	at := func(r ui.Rect) ui.Rect { r.X, r.Y = r.X+tb.X, r.Y+tb.Y; return r }
-	row0, next := at(g.Cells(0, 0, 1)), at(g.Cells(2, 0, 1))
-	if a1.Y-row0.Y < row0.H || next.Y < a1.Y+a1.H || a1.X-row0.X > 2 {
-		t.Errorf("shot.png's card at %+v, the line at %+v, next at %+v", a1, row0, next)
+	row0, next, right := at(g.Cells(0, 0, 1)), at(g.Cells(2, 0, 1)), at(g.Cells(0, g.Cols, g.Cols))
+	if a1.Y < row0.Y || a1.Y+a1.H > next.Y || a1.H < row0.H || right.X-(a2.X+a2.W) > hintPad+0.5 || len(g.Gaps) != 0 {
+		t.Errorf("shot.png's hint at %+v, tight.png's %+v, the line at %+v, next at %+v, right end %v, gaps %v", a1, a2, row0, next, right.X, g.Gaps)
 	}
 	if err := tt.Click(locales.ImageOpenThumb("shot.png")); err != nil {
 		t.Fatal(err)
@@ -592,7 +594,7 @@ func TestCardsFullTextScreen(t *testing.T) {
 	for i := range rows - 3 {
 		b.WriteString("line " + itoa(i) + " of the output\r\n")
 	}
-	b.WriteString("saved shot.png\r\nlast line\r\n$ ")
+	b.WriteString("  › [image] shot.png (1KB)\r\nlast line\r\n$ ")
 	term.Feed([]byte(b.String()))
 	tt.Frame()
 	tt.Frame()
@@ -777,11 +779,11 @@ func TestCardsTopLineDoesNotShrink(t *testing.T) {
 	tt.Frame()
 	_, rows := term.Size()
 	var b strings.Builder
-	b.WriteString("top\r\nsaw old.png\r\n")
+	b.WriteString("top\r\n  › [image] old.png (1KB)\r\n")
 	for i := range rows - 5 {
 		b.WriteString("line " + itoa(i) + "\r\n")
 	}
-	b.WriteString("saved new.png\r\n$ ")
+	b.WriteString("  › [image] new.png (1KB)\r\n$ ")
 	term.Feed([]byte(b.String()))
 	tt.Frame()
 	tt.Frame()
@@ -799,10 +801,8 @@ func TestCardsTopLineDoesNotShrink(t *testing.T) {
 	if !ok {
 		t.Fatal("no card for the newest image")
 	}
-	// A path a program printed shows a preview, three rows tall.
-	_, g := term.ScreenPaths()
-	if want := previewRows*g.CellH - 2*previewPad; r.H != want {
-		t.Errorf("the newest preview is %v tall, want %v", r.H, want)
+	if r.H != cardOne {
+		t.Errorf("the newest card is %v tall, want %v", r.H, cardOne)
 	}
 	if _, ok := tt.Find(locales.ImageOpenThumb("old.png")); ok {
 		t.Error("a card for the line at the top")
@@ -856,7 +856,7 @@ func TestCmdHoverWithCards(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	_, g := term.ScreenPaths()
-	if len(g.Gaps) != 2 {
+	if len(g.Gaps) != 1 {
 		t.Fatalf("gaps %+v", g.Gaps)
 	}
 	tb, _ := tt.Find("Terminal")
@@ -890,9 +890,13 @@ func TestCmdHoverWithCards(t *testing.T) {
 	if a.peek.path != shotPath {
 		t.Errorf("Command over the card previews %q", a.peek.path)
 	}
-	// Over the room's blank beside the card, no path shows, nor previews.
+	// Over the room's blank beside a card, no path shows, nor previews.
+	c2, ok := tt.Find(locales.ImageOpenThumb("paste-1.png"))
+	if !ok {
+		t.Fatal("no preview")
+	}
 	tt.HoldModifiers(0)
-	tt.Move(c1.X+c1.W+40, c1.Y+c1.H/2)
+	tt.Move(c2.X+c2.W+40, c2.Y+c2.H/2)
 	tt.Frame()
 	tt.HoldModifiers(ui.Cmd)
 	tt.Frame()
@@ -910,7 +914,8 @@ func TestCmdHoverWithCards(t *testing.T) {
 }
 
 // A file whose path shows on two lines, as a message naming it and the
-// line Claude Code prints for it, gets one card, under the first.
+// line Claude Code prints sending it: a hint on the first, the sent image
+// large under the second, and one card in the slider.
 func TestCardOncePerFile(t *testing.T) {
 	a := testApp(t)
 	dir := t.TempDir()
@@ -940,8 +945,8 @@ func TestCardOncePerFile(t *testing.T) {
 	tt.Frame()
 	shot(t, tt, "card-once-per-file")
 	_, g := term.ScreenPaths()
-	if len(g.Gaps) != 1 || g.Gaps[0].Row != 0 {
-		t.Errorf("rooms under %+v, want row 0 only", g.Gaps)
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 2 {
+		t.Errorf("rooms under %+v, want row 2 only", g.Gaps)
 	}
 	if n := len(a.cards["a"]); n != 1 {
 		t.Errorf("%d cards", n)
@@ -952,13 +957,19 @@ func TestCardOncePerFile(t *testing.T) {
 // text once shown, and every image read as a 60 by 30 picture.
 func cardsTerm(t *testing.T, a *App, h int, text string) (*ui.Tester, *terminal.Terminal) {
 	t.Helper()
+	return cardsTermW(t, a, 1100, h, text)
+}
+
+// cardsTermW is cardsTerm in a tester w wide.
+func cardsTermW(t *testing.T, a *App, w, h int, text string) (*ui.Tester, *terminal.Terminal) {
+	t.Helper()
 	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { term.Close() })
 	a.terms["a"] = &termEntry{term: term}
-	tt := ui.NewTester(a.view, 1100, h)
+	tt := ui.NewTester(a.view, w, h)
 	tt.Frame()
 	term.Feed([]byte(text))
 	tt.Frame()
@@ -1079,8 +1090,12 @@ func TestCardOncePerFileTwoWays(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	_, g := term.ScreenPaths()
-	if len(g.Gaps) != 1 || g.Gaps[0].Row != 0 {
-		t.Errorf("rooms %+v, want under row 0 only", g.Gaps)
+	// The sent path wraps onto row 3; its room goes under it.
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 3 {
+		t.Errorf("rooms %+v, want under row 3 only", g.Gaps)
+	}
+	if len(a.cards["a"]) != 1 {
+		t.Errorf("slider cards %+v, want one", a.cards["a"])
 	}
 }
 
@@ -1088,10 +1103,16 @@ func TestCardOncePerFileTwoWays(t *testing.T) {
 // need be, rather than the older going without.
 func TestCardsTwoLinesMidPane(t *testing.T) {
 	a := testApp(t)
-	_, term := cardsTerm(t, a, 900, "\x1b[?25lone /p/a.png\r\n\r\ntwo /p/b.png\r\n\r\ndone")
+	_, term := cardsTerm(t, a, 900, "\x1b[?25l  › [image] /p/a.png (1KB)\r\n\r\n  › [image] /p/b.png (1KB)\r\n\r\ndone")
 	if _, g := term.ScreenPaths(); len(g.Gaps) != 2 {
 		t.Errorf("rooms %+v, want both lines", g.Gaps)
 	}
+}
+
+// fullLine is text run on to a row's last column but one, leaving no
+// room for a hint.
+func fullLine(cols int, text string) string {
+	return text + " " + strings.Repeat("x", cols-len(text)-2)
 }
 
 // pics keeps the test pictures: screenshot-sized, as cards show them.
@@ -1202,16 +1223,20 @@ func TestUnsentPreview(t *testing.T) {
 	}
 }
 
-// A file a message shows gets no preview for a path naming it too.
-func TestPlaceholderBeatsPath(t *testing.T) {
+// A path to a file a message shows, as Claude reading a pasted image, gets
+// its hint; the message keeps its large card, and the slider one.
+func TestHintBesideMessage(t *testing.T) {
 	a, _ := marksApp(t, 1)
-	tt, term := cardsTerm(t, a, 1400, "saved paste-1.png\r\n\r\n"+groupScreen("see [Image #1]"))
+	tt, term := cardsTerm(t, a, 1400, "● Read(paste-1.png)\r\n\r\n"+groupScreen("see [Image #1]"))
 	_, g := term.ScreenPaths()
-	if len(g.Gaps) != 1 || g.Gaps[0].Row == 0 {
+	if len(g.Gaps) != 1 || g.Gaps[0].Row == 0 || g.Gaps[0].Height < 100 {
 		t.Errorf("rooms %+v, want the message's only", g.Gaps)
 	}
-	if c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png")); !ok || c.H < 100 {
-		t.Errorf("the message's card %+v, %v", c, ok)
+	if c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png")); !ok || c.H > 2*g.CellH {
+		t.Errorf("the hint %+v, %v", c, ok)
+	}
+	if len(a.cards["a"]) != 1 {
+		t.Errorf("slider cards %+v", a.cards["a"])
 	}
 }
 
@@ -1227,7 +1252,8 @@ func TestGroupWaitsPreviewOpensFound(t *testing.T) {
 	a.terms["a"] = &termEntry{term: term}
 	tt := ui.NewTester(a.view, 1100, 1400)
 	tt.Frame()
-	term.Feed([]byte("see shot.png\r\n\r\n" + groupScreen("one [Image #1]", "two [Image #2]")))
+	cols, _ := term.Size()
+	term.Feed([]byte(fullLine(cols, "see shot.png") + "\r\n\r\n" + groupScreen("one [Image #1]", "two [Image #2]")))
 	tt.Frame()
 	tt.Frame()
 	key := func(link string) *thumb { return a.thumbs[thumbKey(a.hostOf("a"), a.workDir("a"), link)] }
@@ -1350,5 +1376,80 @@ func TestPasteBelowGroupShowsPreview(t *testing.T) {
 		if c, ok := tt.Find(locales.ImageOpenThumb(n)); !ok || c.H <= previewRows*g.CellH {
 			t.Errorf("the message's card %s %+v, %v", n, c, ok)
 		}
+	}
+}
+
+// An image Claude sent shows large under its line, no wider than cardSent,
+// as Claude's app shows it; several sent one after another show together,
+// side by side, in one room under the last.
+func TestSentImages(t *testing.T) {
+	a := testApp(t)
+	a.thumbs = nil
+	tt, term := cardsTermW(t, a, 2200, 1400, "\x1b[?25l● Here it is\r\n\r\n  › [image] /p/wide.png (444.8KB)\r\n\r\ndone")
+	for _, th := range a.thumbs {
+		th.bm = pic(26, 10)
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "sent-wide")
+	_, g := term.ScreenPaths()
+	c, ok := tt.Find(locales.ImageOpenThumb("wide.png"))
+	if width := float32(g.Cols) * g.CellW; !ok || width <= cardSent || c.W != cardSent || math.Abs(float64(c.H-cardSent/2.6)) > 0.5 {
+		t.Errorf("the sent card %+v, %v, in a pane %v wide: want %v wide at most", c, ok, width, cardSent)
+	}
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 2 {
+		t.Errorf("rooms %+v, want under row 2", g.Gaps)
+	}
+
+	b := testApp(t)
+	tt, term = cardsTerm(t, b, 1400, "\x1b[?25l● Two shots\r\n\r\n  › [image] /p/a.png (1KB)\r\n  › [image] /p/b.png (1KB)\r\n\r\ndone")
+	_, g = term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 3 {
+		t.Errorf("rooms %+v, want one under row 3", g.Gaps)
+	}
+	c1, ok1 := tt.Find(locales.ImageOpenThumb("a.png"))
+	c2, ok2 := tt.Find(locales.ImageOpenThumb("b.png"))
+	if !ok1 || !ok2 || c1.Y+c1.H != c2.Y+c2.H || c2.X <= c1.X || c1.W > cardW || c1.H > cardH {
+		t.Errorf("cards %+v, %+v: want side by side, each within 288 × 192", c1, c2)
+	}
+}
+
+// A path a program printed, as Claude reading an image, shows a hint at
+// its line's right end, moving no row: two rows tall over a blank row, one
+// over a row with text there or a room under its row, and a preview room
+// where its own row has no blank there.
+func TestHints(t *testing.T) {
+	n := 0
+	hint := func(text string) (ui.Rect, bool, terminal.ScreenGrid, *App) {
+		n++
+		a, _ := marksApp(t, 1)
+		tt, term := cardsTerm(t, a, 1000, text)
+		c, ok := tt.Find(locales.ImageOpenThumb("shot.png"))
+		shot(t, tt, "hint-"+itoa(n))
+		_, g := term.ScreenPaths()
+		tb, _ := tt.Find("Terminal")
+		c.X, c.Y = c.X-tb.X, c.Y-tb.Y
+		return c, ok, g, a
+	}
+	c, ok, g, a := hint("\x1b[?25l● Read(/p/shot.png)\r\n  ⎿  Read image (1.2MB)\r\n\r\ndone")
+	row := g.Cells(0, 0, g.Cols)
+	if !ok || len(g.Gaps) != 0 || c.H != 2*g.CellH-2*hintPad || c.Y != row.Y+hintPad || row.X+row.W-(c.X+c.W) != hintPad {
+		t.Errorf("the hint %+v, %v, rooms %+v: want %v tall at the right end of %+v", c, ok, g.Gaps, 2*g.CellH-2*hintPad, row)
+	}
+	if len(a.cards["a"]) != 1 {
+		t.Errorf("slider cards %+v", a.cards["a"])
+	}
+	cols := g.Cols
+	c, ok, g, _ = hint("\x1b[?25l● Read(/p/shot.png)\r\n" + fullLine(cols, "  ⎿  Read image") + "\r\n\r\ndone")
+	if !ok || len(g.Gaps) != 0 || c.H != g.CellH-2*hintPad {
+		t.Errorf("over a full row, the hint %+v, %v, rooms %+v: want one row tall", c, ok, g.Gaps)
+	}
+	c, ok, g, _ = hint("\x1b[?25l> [Image #1] and /p/shot.png\r\n\r\ndone")
+	if !ok || len(g.Gaps) != 1 || c.H != g.CellH-2*hintPad {
+		t.Errorf("over a room, the hint %+v, %v, rooms %+v: want one row tall", c, ok, g.Gaps)
+	}
+	c, ok, g, _ = hint("\x1b[?25l" + fullLine(cols, "● Read(/p/shot.png)") + "\r\n\r\ndone")
+	if !ok || len(g.Gaps) != 1 || g.Gaps[0].Height != previewRows*g.CellH {
+		t.Errorf("on a full row, the preview %+v, %v, rooms %+v: want a preview room", c, ok, g.Gaps)
 	}
 }
