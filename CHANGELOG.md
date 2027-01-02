@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.14
+
+- Images show the way Claude's desktop app shows them. Images you paste
+  into Claude Code show large under your message once sent, side by
+  side when there are several.
+- Images Claude sends you show large under the line that sends them.
+- An image path in output, such as an image Claude reads, shows a small
+  thumbnail at the right end of its line, without moving any text.
+- An image still in Claude Code's input box shows a small preview until
+  you send it.
+- Each image shows once, however many lines name it, and stays with its
+  line while output scrolls.
+- Click any thumbnail to see it large. The arrows, the arrow keys and
+  the strip along the bottom step through the pane's images. A large
+  image opens fitted to the window.
+- Command over an "[Image #N]" placeholder previews its image, and
+  Command-click opens it.
+
 ## 2.0.13
 
 - Image thumbnails now show as same-size cards in the blank row under
