@@ -150,8 +150,12 @@ func (a *App) imageViewer(c *ui.Context, pal *palette, fv *fileView) {
 // while pannable.
 func (a *App) imageCanvas(c *ui.Context, fv *fileView, w, h float32, pannable bool) {
 	box := ui.ScrollBoth(c.Key("img-" + fv.path)).Fill().TrackScroll(&fv.scroll)
-	if r := box.LayoutBounds(); r.W > 0 && r.H > 0 {
+	if r := box.LayoutBounds(); r.W > 0 && r.H > 0 && r != fv.box {
+		// The room first known, or changed: the picture's size at the scale
+		// that room gives, in this frame, not at its own size for one.
 		fv.box = r
+		pw, ph := fv.img.Size()
+		w, h = max(float32(pw)*fv.scale(), 1), max(float32(ph)*fv.scale(), 1)
 	}
 	// The pointer in the viewer, from the canvas's place as laid out, which
 	// the scrolling of a drag moves only in the next frame.
