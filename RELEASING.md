@@ -17,7 +17,7 @@ Lys builds against a fork of MyGo with a patch to its terminal
 `github.com/egoist/mygo` with `github.com/benjaminv/mygo`, branch `lys`.
 To move to a newer MyGo, rebase `lys` onto it in a new branch, never by
 rewriting `lys`: a released `go.mod` names its commit. Tag each commit
-`go.mod` names (`lys-<version>`), push the branch and tag, then
+`go.mod` names (`lys-<version>`, with `-2` and on for more in one version), push the branch and tag, then
 `go mod edit -replace github.com/egoist/mygo=github.com/benjaminv/mygo@<commit>`
 and `go mod tidy`. Drop the replace once upstream has the patch.
 

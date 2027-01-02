@@ -121,6 +121,9 @@ func (a *App) localPeek(paneID, link string) bool {
 			if err != nil {
 				return
 			}
+			if tooManyPixels(data) {
+				return
+			}
 			bm, err := ui.DecodeBitmap(data)
 			if err != nil {
 				return
@@ -156,6 +159,9 @@ func (a *App) remotePeek(h *host, paneID, link string) {
 		}
 		var r proto.FSRead
 		if err := cl.Call("fs.read", proto.FSReadParams{Path: st.Path, Max: maxPeekBytes}, &r); err != nil {
+			return
+		}
+		if tooManyPixels(r.Data) {
 			return
 		}
 		bm, err := ui.DecodeBitmap(r.Data)

@@ -75,7 +75,7 @@ func (a *App) thumbFor(h *host, paneID, link string) *thumb {
 	had, size, mod := th.bm != nil, th.size, th.mod
 	// same tells a file that did not change: by its time, else (from an
 	// older kerod) by its size.
-	same := func(st int64, m int64) bool { return had && st == size && (m == mod || m == 0 && mod == 0) }
+	same := func(st int64, m int64) bool { return had && st == size && m == mod }
 	// done lands what the goroutine found; failed tells that it could not
 	// ask, which keeps what the thumbnail showed.
 	done := func(path string, st, m int64, bm *ui.Bitmap, none, failed bool) {
