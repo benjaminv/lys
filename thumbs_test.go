@@ -36,9 +36,9 @@ func TestThumbBitmapIsSmall(t *testing.T) {
 	}
 }
 
-// The path of an image a pane prints shows its thumbnail in the blank
-// cells after it, which opens the image in the viewer; one with text
-// right after it shows none, and a path of no image is left alone.
+// The paths of images a pane prints show their cards side by side in a
+// row of their own under the line, from the pane's left, with text right
+// under the line or not; a click shows the image large.
 func TestImageThumbnailInPane(t *testing.T) {
 	a := testApp(t)
 	s := &a.st.Sessions[0]
@@ -67,12 +67,16 @@ func TestImageThumbnailInPane(t *testing.T) {
 	tt := ui.NewTester(a.view, 1100, 640)
 	tt.Frame()
 	tt.Frame()
-	// busy.png has text right under it: it is not even read.
-	if len(a.thumbs) != 2 {
-		t.Fatalf("thumbnails asked for %d paths, want shot.png's and tight.png's: %v", len(a.thumbs), a.thumbs)
+	if len(a.thumbs) != 3 {
+		t.Fatalf("thumbnails asked for %d paths, want 3: %v", len(a.thumbs), a.thumbs)
 	}
-	// What the goroutines find lands, as the window's update brings it.
+	// What the goroutines find lands, as the window's update brings it:
+	// there is no busy.png.
 	for k, th := range a.thumbs {
+		if strings.HasSuffix(k, "busy.png") {
+			th.busy, th.checked, th.none = false, time.Now(), true
+			continue
+		}
 		path := filepath.Join(dir, "tight.png")
 		if strings.HasSuffix(k, "shot.png") {
 			path = filepath.Join(dir, "shot.png")
@@ -87,8 +91,16 @@ func TestImageThumbnailInPane(t *testing.T) {
 	if !ok1 || !ok2 {
 		t.Fatalf("thumbnails shown: shot.png %v, tight.png %v", ok1, ok2)
 	}
-	if a1.Y != a2.Y || a2.X <= a1.X+a1.W-1 {
-		t.Errorf("the two are not side by side in one row: %+v, %+v", a1, a2)
+	if a1.Y != a2.Y || a2.X <= a1.X+a1.W-1 || a1.H != thumbSide {
+		t.Errorf("the two are not %v cards side by side in one row: %+v, %+v", thumbSide, a1, a2)
+	}
+	// Under the line, from the pane's left, with "next" right under them.
+	_, g := term.ScreenPaths()
+	tb, _ := tt.Find("Terminal")
+	at := func(r ui.Rect) ui.Rect { r.X, r.Y = r.X+tb.X, r.Y+tb.Y; return r }
+	row0, next := at(g.Cells(0, 0, 1)), at(g.Cells(2, 0, 1))
+	if a1.Y-row0.Y < row0.H || next.Y < a1.Y+a1.H || a1.X-row0.X > 2 {
+		t.Errorf("shot.png's card at %+v, the line at %+v, next at %+v", a1, row0, next)
 	}
 	if err := tt.Click(locales.ImageOpenThumb("shot.png")); err != nil {
 		t.Fatal(err)
@@ -120,47 +132,30 @@ func TestImageThumbnailInPane(t *testing.T) {
 	}
 }
 
-// Thumbnails go in the rows under their line that are blank from where
-// the first starts on, up to thumbRows, never on the cursor's row at or
-// past that; side by side, as many as fit the row.
-func TestThumbRows(t *testing.T) {
-	g := terminal.ScreenGrid{CellW: 8, CellH: 16, Cols: 40, Ends: []int{30, 0, 0, 0, 5, 0}}
-	if n := blankRows(g, 1, 6); n != 3 {
-		t.Errorf("rows 1 to 3 blank: %d, want 3", n)
+// A line a program wraps ends on its last row: those after it go on while
+// the one before reaches about the grid's width. Cards go side by side
+// from the grid's left, as many as fit.
+func TestLineEndAndCards(t *testing.T) {
+	g := terminal.ScreenGrid{CellW: 8, CellH: 16, Cols: 100, Ends: []int{95, 100, 40, 0, 20, 30, 99}}
+	for _, c := range []struct{ row, end int }{{0, 2}, {1, 2}, {2, 2}, {4, 4}, {6, 6}} {
+		if got := lineEnd(g, c.row); got != c.end {
+			t.Errorf("the line of row %d ends on %d, want %d", c.row, got, c.end)
+		}
 	}
-	g.Ends[2] = 7
-	if n := blankRows(g, 1, 6); n != 1 {
-		t.Errorf("row 2 has text from col 6: %d, want 1", n)
+	rects := layoutCards(g, 0, 20)
+	if len(rects) != 7 {
+		t.Fatalf("%d cards fit 800 DIPs, want 7", len(rects))
 	}
-	g.Ends[2] = 6
-	if n := blankRows(g, 1, 6); n != 3 {
-		t.Errorf("row 2 ends before col 6: %d, want 3", n)
+	if r := rects[0]; r.X != 0 || r.Y != 16+thumbPad || r.W != thumbSide || r.H != thumbSide {
+		t.Errorf("the first is %+v", r)
 	}
-	if n := blankRows(g, 4, 2); n != 0 {
-		t.Errorf("text right under: %d, want 0", n)
-	}
-	g.Cursor, g.CursorRow, g.CursorCol = true, 2, 8
-	if n := blankRows(g, 1, 6); n != 1 {
-		t.Errorf("the cursor on row 2 past col 6: %d, want 1", n)
-	}
-	g.CursorCol = 2
-	if n := blankRows(g, 1, 6); n != 3 {
-		t.Errorf("the cursor on row 2 before col 6: %d, want 3", n)
-	}
-	// Same-size squares two rows tall side by side, as many as fit from
-	// col 6 of 40.
-	rects := layoutThumbs(g, 1, 6, 2, 20)
-	if len(rects) != 8 {
-		t.Fatalf("%d fit, want 8", len(rects))
-	}
-	if r := rects[0]; r.X != 6*8 || r.Y != 16+2 || r.W != 28 || r.H != 28 {
-		t.Errorf("the first is %+v, want 48,18 and 28 square", r)
-	}
-	if rects[1].X != rects[0].X+28+4 || rects[1].Y != rects[0].Y {
+	if rects[1].X != thumbSide+thumbGap || rects[1].Y != rects[0].Y {
 		t.Errorf("the second is %+v", rects[1])
 	}
-	if last := rects[len(rects)-1]; last.X+last.W > 40*8-4 {
-		t.Errorf("the last ends past the row: %+v", last)
+	// With room made under row 4, row 0's room is lifted by it.
+	g.Gaps = []terminal.Gap{{Row: 0, Height: thumbRow}, {Row: 4, Height: thumbRow}}
+	if r := layoutCards(g, 0, 1)[0]; r.Y != 16+thumbPad-2*thumbRow {
+		t.Errorf("row 0's card with two rooms at %v", r.Y)
 	}
 }
 
@@ -263,8 +258,8 @@ func TestThumbRefusesHugeImage(t *testing.T) {
 }
 
 // A placeholder Claude Code shows for a pasted image gets the image's
-// thumbnail under it, as it shows on the line of the message sent, over
-// the blank cells of the lines under that.
+// card under the line of the message sent, once: not again under the
+// line Claude Code repeats it on.
 func TestMarkThumbnailInPane(t *testing.T) {
 	a := testApp(t)
 	dir := t.TempDir()
@@ -277,7 +272,7 @@ func TestMarkThumbnailInPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	term.Feed([]byte("> testing screenshot [Image #3]\r\n  L  [Image #3]\r\n\r\n  Ran 1 shell command\r\n"))
+	term.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n> testing screenshot [Image #3]\r\n  L  [Image #3]\r\n\r\n  Ran 1 shell command\r\n"))
 	a.terms["a"] = &termEntry{term: term}
 	a.marks = map[string]map[string]string{"a": {"[Image #3]": path}}
 	tt := ui.NewTester(a.view, 1100, 640)
@@ -295,7 +290,77 @@ func TestMarkThumbnailInPane(t *testing.T) {
 	if !ok {
 		t.Fatal("no thumbnail for the placeholder")
 	}
-	if r.H < 30 {
-		t.Errorf("the thumbnail is %v tall, want the three blank rows under the message", r.H)
+	_, g := term.ScreenPaths()
+	tb, _ := tt.Find("Terminal")
+	at := func(r ui.Rect) ui.Rect { r.X, r.Y = r.X+tb.X, r.Y+tb.Y; return r }
+	msg, repeat := at(g.Cells(9, 0, 1)), at(g.Cells(10, 0, 1))
+	if r.H != thumbSide || r.Y < msg.Y+msg.H || repeat.Y < r.Y+r.H {
+		t.Errorf("the card at %+v, the message at %+v, Claude's line at %+v", r, msg, repeat)
+	}
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 9 {
+		t.Errorf("room made under %v, want row 9 only", g.Gaps)
+	}
+}
+
+// On a full screen, as Claude Code keeps it: a pasted image's card shows
+// under the line being typed in the input box, whose bottom edge and the
+// status line under it stay where they are, the rows above going up; a
+// line wrapped over rows gets its cards after its last row.
+func TestCardsFullScreenFlows(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "paste-1.png"), filepath.Join(dir, "paste-2.png")
+	for _, p := range []string{one, two} {
+		if err := os.WriteFile(p, pngOf(60, 30), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	a.marks = map[string]map[string]string{"a": {"[Image #1]": one, "[Image #2]": two}}
+	tt := ui.NewTester(a.view, 1100, 640)
+	tt.Frame()
+	cols, rows := term.Size()
+	wrap := "  see [Image #1] " + strings.Repeat("word ", (cols-20)/5)
+	body := strings.Repeat("\r\n", rows-8) + wrap + "\r\n    and the rest of it\r\n  after\r\n\r\n" +
+		strings.Repeat("-", cols) + "\r\n> compare [Image #2]\r\n" + strings.Repeat("-", cols) + "\r\n  auto mode on"
+	term.Feed([]byte("\x1b[?25l" + body))
+	tt.Frame()
+	tt.Frame()
+	for k, th := range a.thumbs {
+		th.busy, th.checked, th.bm = false, time.Now(), thumbBitmap(pngOf(60, 30), nil)
+		th.path = one
+		if strings.HasSuffix(k, "paste-2.png") {
+			th.path = two
+		}
+	}
+	_, g0 := term.ScreenPaths()
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "cards-full")
+	_, g := term.ScreenPaths()
+	tb, _ := tt.Find("Terminal")
+	at := func(r ui.Rect) ui.Rect { r.X, r.Y = r.X+tb.X, r.Y+tb.Y; return r }
+	input, edge, status := rows-3, rows-2, rows-1
+	c2, ok := tt.Find(locales.ImageOpenThumb("paste-2.png"))
+	if !ok {
+		t.Fatal("no card for the image in the input box")
+	}
+	if e := at(g.Cells(edge, 0, 1)); e.Y != at(g0.Cells(edge, 0, 1)).Y || at(g.Cells(status, 0, 1)).Y != at(g0.Cells(status, 0, 1)).Y {
+		t.Error("the input box's edge or the status line moved")
+	} else if in := at(g.Cells(input, 0, 1)); c2.Y < in.Y+in.H || c2.Y+c2.H > e.Y {
+		t.Errorf("the input's card at %+v, not between the input line %+v and the edge %+v", c2, in, e)
+	}
+	c1, ok := tt.Find(locales.ImageOpenThumb("paste-1.png"))
+	if !ok {
+		t.Fatal("no card for the wrapped line's image")
+	}
+	w := rows - 8
+	if last, after := at(g.Cells(w+1, 0, 1)), at(g.Cells(w+2, 0, 1)); c1.Y < last.Y+last.H || after.Y < c1.Y+c1.H {
+		t.Errorf("the wrapped line's card at %+v, want between its last row %+v and the next %+v", c1, last, after)
 	}
 }

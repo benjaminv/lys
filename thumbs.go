@@ -39,7 +39,6 @@ const (
 	thumbBytes   = 16 << 20 // the largest file of this machine read for one
 	thumbRemote  = 4 << 20  // of a host, whose reply shares its connection
 	thumbRecheck = 3 * time.Second
-	thumbRows    = 3        // the most rows a thumbnail takes
 	thumbLoads   = 3        // files read for thumbnails at once
 	maxPixels    = 64 << 20 // the most pixels an image decodes with
 )
@@ -191,35 +190,43 @@ func (a *App) pruneThumbs() {
 	}
 }
 
-// blankRows is how many rows from row are blank from col on, up to
-// thumbRows, for thumbnails: none on the cursor's row at or past col,
-// where the user types.
-func blankRows(g terminal.ScreenGrid, row, col int) int {
-	n := 0
-	for n < thumbRows {
-		r := row + n
-		if r >= len(g.Ends) || g.Ends[r] > col || g.Cursor && g.CursorRow == r && g.CursorCol >= col {
-			break
+// The cards of a line's images show in a row of their own under it, which
+// the terminal makes room for (terminal.Gap): thumbSide DIPs square,
+// thumbPad above and below, thumbGap apart.
+const (
+	thumbSide = 96
+	thumbPad  = 6
+	thumbGap  = 8
+	thumbRow  = thumbSide + 2*thumbPad
+)
+
+// lineEnd is the last row of the line that row is on: the rows after it
+// go on with it while the one before reaches about the grid's width, as a
+// line a program wraps does.
+func lineEnd(g terminal.ScreenGrid, row int) int {
+	slack := max(12, g.Cols/8)
+	for r := row; r+1 < len(g.Ends) && r-row < 8; r++ {
+		if g.Ends[r] < g.Cols-slack || g.Ends[r+1] == 0 {
+			return r
 		}
-		n++
+		row = r + 1
 	}
-	return n
+	return row
 }
 
-// layoutThumbs places n thumbnails, same-size squares as tall as rows
-// rows, side by side from the cell at col of row, as many as fit the
-// grid's width: in DIPs relative to the terminal's view.
-func layoutThumbs(g terminal.ScreenGrid, row, col, rows, n int) []ui.Rect {
+// layoutCards places n cards side by side in a line's room under row, from
+// the grid's left, as many as fit its width: in DIPs relative to the
+// terminal's view, with g.Gaps.
+func layoutCards(g terminal.ScreenGrid, row, n int) []ui.Rect {
+	gap := g.Gap(row, thumbRow)
 	var out []ui.Rect
-	box := g.Cells(row, col, g.Cols)
-	side := float32(rows)*g.CellH - 4
-	x, right := box.X, box.X+box.W-g.CellW/2
+	x, right := gap.X, gap.X+gap.W
 	for range n {
-		if x+side > right || side < 8 {
+		if x+thumbSide > right {
 			break
 		}
-		out = append(out, ui.Rect{X: x, Y: box.Y + 2, W: side, H: side})
-		x += side + g.CellW/2
+		out = append(out, ui.Rect{X: x, Y: gap.Y + thumbPad, W: thumbSide, H: thumbSide})
+		x += thumbSide + thumbGap
 	}
 	return out
 }
@@ -341,24 +348,32 @@ func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 
 // imageThumbs marks the paths of images a pane's terminal shows, and the
 // placeholders of images pasted into an agent there, and shows their
-// thumbnails side by side in the rows under each line they end on, where
-// those are blank, over the terminal: a click shows the image large over
-// the window, and Command over it shows it larger, as over a path.
+// cards in a row the terminal makes room for under each line: each image
+// once, at its first place, the lowest lines first, moving at most half
+// the pane out of view. A click shows the image large over the window, and Command over
+// a card shows it larger, as over a path.
 func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *proto.Pane, term *terminal.Terminal, termBox ui.Rect) {
 	paths, g := term.ScreenPaths()
 	if len(paths) == 0 || g.CellH <= 0 {
+		term.SetGaps(nil)
 		return
 	}
 	a.bindMarks(p.ID, paths)
 	h := a.hostOf(p.ID)
 	sid, pid := s.ID, p.ID
-	// The images of each line, by the row they end on.
 	type image struct {
-		sp   terminal.ScreenPath
-		link string
+		sp terminal.ScreenPath
+		th *thumb
 	}
+	slices.SortStableFunc(paths, func(x, y terminal.ScreenPath) int {
+		if x.Row != y.Row {
+			return x.Row - y.Row
+		}
+		return x.Col0 - y.Col0
+	})
 	lines := map[int][]image{}
-	var order []int
+	var ends []int
+	seen := map[string]bool{}
 	for _, sp := range paths {
 		link := sp.Path
 		if sp.Mark {
@@ -369,33 +384,39 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		if !isImage(lineSuffix.ReplaceAllString(link, "")) {
 			continue
 		}
-		if _, ok := lines[sp.EndRow]; !ok {
-			order = append(order, sp.EndRow)
-		}
-		lines[sp.EndRow] = append(lines[sp.EndRow], image{sp, link})
-	}
-	for _, row := range order {
-		imgs := lines[row]
-		slices.SortFunc(imgs, func(x, y image) int { return x.sp.EndCol0 - y.sp.EndCol0 })
-		col := imgs[0].sp.EndCol0
-		// Only those with room under their line are read: nothing shows
-		// over text.
-		rows := blankRows(g, row+1, col)
-		if rows == 0 {
+		th := a.thumbFor(h, pid, link)
+		if th.none || th.path == "" || th.bm == nil || seen[th.path] {
 			continue
 		}
-		var shown []image
-		var ths []*thumb
-		for _, im := range imgs {
-			th := a.thumbFor(h, pid, im.link)
-			if th.none || th.path == "" || th.bm == nil {
-				continue
-			}
-			shown, ths = append(shown, im), append(ths, th)
+		seen[th.path] = true
+		end := lineEnd(g, sp.EndRow)
+		if _, ok := lines[end]; !ok {
+			ends = append(ends, end)
 		}
-		rects := layoutThumbs(g, row+1, col, rows, len(shown))
-		for i, im := range shown[:len(rects)] {
-			sp, r, th := im.sp, rects[i], ths[i]
+		lines[end] = append(lines[end], image{sp, th})
+	}
+	// Room from the lowest line up, while the line's first row stays in
+	// the pane and the rows moved out of it take at most half of it.
+	slices.Sort(ends)
+	budget := float32(len(g.Ends)) * g.CellH / 2
+	var gaps []terminal.Gap
+	for i := len(ends) - 1; i >= 0; i-- {
+		g.Gaps = append(gaps, terminal.Gap{Row: ends[i], Height: thumbRow})
+		top := lines[ends[i]][0].sp.Row
+		if g.Lift(0) > budget || g.Lift(top) > float32(top)*g.CellH {
+			ends = ends[i+1:]
+			break
+		}
+		gaps = g.Gaps
+	}
+	slices.Reverse(gaps)
+	term.SetGaps(gaps)
+	g.Gaps = gaps
+	for _, end := range ends {
+		imgs := lines[end]
+		rects := layoutCards(g, end, len(imgs))
+		for i, im := range imgs[:len(rects)] {
+			sp, r, th := im.sp, rects[i], im.th
 			key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0) + "-" + itoa(sp.EndRow)
 			line := func(k string, row, col0, col1 int) {
 				at := g.Cells(row, col0, col1)
@@ -408,7 +429,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			}
 			path, name := th.path, pathBase(th.path)
 			b := ui.ButtonBase(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-				Radius(3).Border(1, pal.divider).Label(locales.ImageOpenThumb(name)).Tooltip(name)
+				Radius(6).Border(1, pal.divider).Clip().Label(locales.ImageOpenThumb(name)).Tooltip(name)
 			if b.Clicked() {
 				a.defer_(func() { a.openLightbox(sid, pid, path) })
 			}
@@ -416,7 +437,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 				a.imagePeek(pid, path, r, termBox)
 			}
 			b.Children(func() {
-				ui.Image(c, th.bm).Fill().Fit(ui.Cover).Radius(2)
+				ui.Image(c, th.bm).Fill().Fit(ui.Cover)
 			})
 		}
 	}
