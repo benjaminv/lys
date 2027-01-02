@@ -151,3 +151,23 @@ func TestZoomToKeepsThePoint(t *testing.T) {
 		t.Errorf("zoomed past the most to %v", fv.zoom)
 	}
 }
+
+// A picture larger than the large view opens fitted, with no frame asked
+// for by input: not at its own size until the pointer moves.
+func TestLightboxOpensFitted(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	tt := ui.NewTester(a.view, 1100, 800)
+	tt.Frame()
+	a.openLightbox(s.ID, "a", "/p/big.png", 0)
+	lb := a.lightbox
+	lb.shown().img, lb.shown().fetched = testPicture(t, 3000, 2000), time.Now()
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	if tt.HasText("100%") {
+		t.Errorf("the header says 100%% for a picture larger than the view: %v", tt.Texts())
+	}
+	if z := lb.shown().scale(); z >= 1 {
+		t.Errorf("shown at %v, want fitted below 1", z)
+	}
+}

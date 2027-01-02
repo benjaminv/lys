@@ -135,8 +135,12 @@ func (a *App) imageViewer(c *ui.Context, pal *palette, fv *fileView) {
 	case pannable:
 		pan.Cursor(ui.CursorGrab)
 	}
+	box := fv.box
 	pan.Children(func() { a.imageCanvas(c, fv, w, h, pannable) })
-	if fv.box.W == 0 {
+	// The room first known, or changed, redraws at the scale it fits.
+	if fv.box != box {
+		c.Invalidate()
+	} else if fv.box.W == 0 {
 		c.After(0)
 	}
 }
