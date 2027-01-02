@@ -1155,6 +1155,10 @@ func TestGroupUnderMessage(t *testing.T) {
 	if len(g.Gaps) != 1 || g.Gaps[0].Row != 3 {
 		t.Fatalf("rooms %+v, want one under row 3, the message's last line", g.Gaps)
 	}
+	// It moves with the block's first repeat as output scrolls.
+	if gp := g.Gaps[0]; gp.Path != "[Image #1]" || gp.PathRow != 4 || gp.PathCol != 5 {
+		t.Errorf("the room goes with %q at %d:%d, want the first repeat at 4:5", gp.Path, gp.PathRow, gp.PathCol)
+	}
 	c1, ok1 := tt.Find(locales.ImageOpenThumb("paste-1.png"))
 	c2, ok2 := tt.Find(locales.ImageOpenThumb("paste-2.png"))
 	if !ok1 || !ok2 {
@@ -1280,8 +1284,13 @@ func TestGroupsShrinkTogether(t *testing.T) {
 			hs = append(hs, c.H)
 		}
 	}
-	if len(hs) < 2 {
+	// The top message's line may not move out of view: it goes without,
+	// and shrinks neither of the others below what they fit at.
+	if len(hs) != 2 {
 		t.Fatalf("%d cards of 3 show; rooms %+v", len(hs), g.Gaps)
+	}
+	if _, ok := tt.Find(locales.ImageOpenThumb("paste-3.png")); !ok {
+		t.Error("the newest message has no card")
 	}
 	for _, h := range hs {
 		if h != hs[0] {

@@ -597,6 +597,12 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		imgs = append(imgs, im)
 	}
+	first := map[string]terminal.ScreenPath{} // each file's first path or placeholder
+	for _, im := range imgs {
+		if _, ok := first[im.file]; !ok {
+			first[im.file] = im.sp
+		}
+	}
 	firstRow := 0
 	for firstRow < len(g.Ends) && g.Ends[firstRow] == 0 {
 		firstRow++
@@ -607,13 +613,28 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	// a prompt's.
 	var groups []*msgGroup
 	grouped := map[string]bool{}
+	repeats := map[int]bool{} // rows repeating a placeholder, bound or not
+	for _, sp := range paths {
+		if sp.Mark && sp.Lead == "⎿" {
+			repeats[sp.Row] = true
+		}
+	}
+	// next tells a row that goes on a block ending at bottom.
+	next := func(row, bottom int) bool {
+		for r := bottom + 1; r < row; r++ {
+			if !repeats[r] {
+				return false
+			}
+		}
+		return true
+	}
 	for k := 0; k < len(imgs); {
 		if !imgs[k].sp.Mark || imgs[k].sp.Lead != "⎿" {
 			k++
 			continue
 		}
 		gr := &msgGroup{top: imgs[k].sp.Row, bottom: imgs[k].sp.Row}
-		for ; k < len(imgs) && imgs[k].sp.Mark && imgs[k].sp.Lead == "⎿" && imgs[k].sp.Row <= gr.bottom+1; k++ {
+		for ; k < len(imgs) && imgs[k].sp.Mark && imgs[k].sp.Lead == "⎿" && next(imgs[k].sp.Row, gr.bottom); k++ {
 			gr.bottom = imgs[k].sp.Row
 			if !slices.ContainsFunc(gr.imgs, func(o picture) bool { return o.file == imgs[k].file }) {
 				gr.imgs = append(gr.imgs, imgs[k])
@@ -731,16 +752,19 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	// The rooms moved out of view take at most half the pane; blank rows
 	// at the top go freely. A line's first row stays in view.
 	budget := float32(len(g.Ends))*g.CellH/2 + float32(firstRow)*g.CellH
+	// A room moves with its line while output scrolls (terminal.Gap):
+	// the path or placeholder it goes with.
 	type room struct {
 		row, first int
 		height     float32
 		grp, prv   []picture
 		cut        bool
+		at         terminal.ScreenPath
 	}
 	fits := func(rooms map[int]*room) bool {
 		g.Gaps = nil
 		for _, r := range rooms {
-			g.Gaps = append(g.Gaps, terminal.Gap{Row: r.row, Height: r.height})
+			g.Gaps = append(g.Gaps, terminal.Gap{Row: r.row, Height: r.height, Path: r.at.Path, PathRow: r.at.EndRow, PathCol: r.at.Col0})
 		}
 		slices.SortFunc(g.Gaps, func(x, y terminal.Gap) int { return x.Row - y.Row })
 		if g.Lift(0) > budget {
@@ -753,11 +777,11 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return true
 	}
-	add := func(rooms map[int]*room, row, first int, ht float32, grp, prv []picture, cut bool) bool {
+	add := func(rooms map[int]*room, row, first int, ht float32, grp, prv []picture, cut bool, at terminal.ScreenPath) bool {
 		r := rooms[row]
 		had := r
 		if r == nil {
-			r = &room{row: row, first: first}
+			r = &room{row: row, first: first, at: at}
 			rooms[row] = r
 		} else {
 			cp := *r
@@ -791,7 +815,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			continue
 		}
 		ht, _ := previewRoom(ims)
-		add(rooms, lines[i], ims[0].sp.Row, ht, nil, ims, false)
+		add(rooms, lines[i], ims[0].sp.Row, ht, nil, ims, false, ims[0].sp)
 	}
 	// Then the messages' images, all at one scale, the largest at which
 	// they all fit; at the least, one that does not shows as previews, or
@@ -804,35 +828,43 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 	}
 	slices.SortFunc(ready, func(x, y *msgGroup) int { return y.row - x.row })
+	// Those that fit at the least scale, from the lowest up, then the
+	// largest scale at which the same fit: one that never fits, as one at
+	// the pane's top, shrinks none of the others.
 	sc := cardScales[len(cardScales)-1]
-	placed := false
+	least := maps.Clone(rooms)
+	var fit []*msgGroup
+	for _, gr := range ready {
+		ht, _ := groupRoom(gr.shown, gr.cut, sc)
+		if add(least, gr.row, gr.row, ht, gr.shown, nil, gr.cut, gr.imgs[0].sp) {
+			fit = append(fit, gr)
+		}
+	}
 	for _, k := range cardScales {
 		try := maps.Clone(rooms)
 		all := true
-		for _, gr := range ready {
+		for _, gr := range fit {
 			ht, _ := groupRoom(gr.shown, gr.cut, k)
-			if !add(try, gr.row, gr.row, ht, gr.shown, nil, gr.cut) {
+			if !add(try, gr.row, gr.row, ht, gr.shown, nil, gr.cut, gr.imgs[0].sp) {
 				all = false
 				break
 			}
 		}
 		if all {
-			rooms, sc, placed = try, k, true
+			rooms, sc = try, k
 			break
 		}
 	}
-	if !placed {
-		for _, gr := range ready {
-			ht, _ := groupRoom(gr.shown, gr.cut, sc)
-			if add(rooms, gr.row, gr.row, ht, gr.shown, nil, gr.cut) {
-				continue
-			}
-			for i := range gr.shown {
-				gr.shown[i].sp.Row = gr.row
-			}
-			pht, _ := previewRoom(gr.shown)
-			add(rooms, gr.row, gr.row, pht, nil, gr.shown, false)
+	// One that does not fit shows as previews, where it fits.
+	for _, gr := range ready {
+		if slices.Contains(fit, gr) {
+			continue
 		}
+		for i := range gr.shown {
+			gr.shown[i].sp.Row = gr.row
+		}
+		pht, _ := previewRoom(gr.shown)
+		add(rooms, gr.row, gr.row, pht, nil, gr.shown, false, gr.imgs[0].sp)
 	}
 	fits(rooms)
 	gaps := g.Gaps
@@ -842,6 +874,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		im      picture
 		rc      ui.Rect
 		preview bool
+		row     int
 	}
 	var cards []card
 	for _, gp := range gaps {
@@ -852,7 +885,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			ht, rects := groupRoom(r.grp, r.cut, sc)
 			for i, im := range r.grp {
 				rc := rects[i]
-				cards = append(cards, card{im: im, rc: ui.Rect{X: box.X + rc.X, Y: y + rc.Y, W: rc.W, H: rc.H}})
+				cards = append(cards, card{im: im, rc: ui.Rect{X: box.X + rc.X, Y: y + rc.Y, W: rc.W, H: rc.H}, row: gp.Row})
 			}
 			y += ht
 		}
@@ -861,20 +894,26 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			for i, im := range r.prv {
 				rc := rects[i]
 				w, ht := previewSize(im.th, rowH)
-				cards = append(cards, card{im: im, rc: ui.Rect{X: box.X + rc.X, Y: y + rc.Y + (rowH-ht)/2, W: w, H: ht}, preview: true})
+				cards = append(cards, card{im: im, rc: ui.Rect{X: box.X + rc.X, Y: y + rc.Y + (rowH-ht)/2, W: w, H: ht}, preview: true, row: gp.Row})
 			}
 		}
 	}
-	slices.SortStableFunc(cards, func(x, y card) int {
-		if x.rc.Y != y.rc.Y {
-			return int(x.rc.Y - y.rc.Y)
-		}
-		return int(x.rc.X - y.rc.X)
-	})
 	var shownPaths []cardRef
 	for _, cd := range cards {
 		im, t, rc := cd.im, cd.im.th, cd.rc
-		key := "thumb-" + im.file
+		key := "thumb-" + itoa(cd.row) + "-" + im.file
+		// The path or placeholder the card is of, underlined.
+		if sp := first[im.file]; sp.Path != "" {
+			line := func(k string, row, col0, col1 int) {
+				at := g.Cells(row, col0, col1)
+				ui.Box(c.Key(key+k)).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().
+					Background(pal.accent.Alpha(0.75))
+			}
+			line("-line", sp.Row, sp.Col0, sp.Col1)
+			if sp.EndRow != sp.Row {
+				line("-line2", sp.EndRow, sp.EndCol0, sp.EndCol1)
+			}
+		}
 		path, name := t.path, pathBase(t.path)
 		idx := -1
 		if t.bm != nil {
