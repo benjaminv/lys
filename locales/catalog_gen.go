@@ -5486,6 +5486,46 @@ func (msgs Messages) ImageZoomIn() string {
 	return Catalog.Format(msgs.locale, "imageZoomIn", nil)
 }
 
+// ImageCount says "{n} of {total}"
+// in the language the app shows.
+func ImageCount(n string, total string) string { return In(i18n.Locale()).ImageCount(n, total) }
+
+// ImageCount says "{n} of {total}"
+// in the language of msgs.
+func (msgs Messages) ImageCount(n string, total string) string {
+	return Catalog.Format(msgs.locale, "imageCount", map[string]any{"n": n, "total": total})
+}
+
+// ImageNext says "Next Image"
+// in the language the app shows.
+func ImageNext() string { return In(i18n.Locale()).ImageNext() }
+
+// ImageNext says "Next Image"
+// in the language of msgs.
+func (msgs Messages) ImageNext() string {
+	return Catalog.Format(msgs.locale, "imageNext", nil)
+}
+
+// ImagePrevious says "Previous Image"
+// in the language the app shows.
+func ImagePrevious() string { return In(i18n.Locale()).ImagePrevious() }
+
+// ImagePrevious says "Previous Image"
+// in the language of msgs.
+func (msgs Messages) ImagePrevious() string {
+	return Catalog.Format(msgs.locale, "imagePrevious", nil)
+}
+
+// ImageShow says "Show {name}"
+// in the language the app shows.
+func ImageShow(name string) string { return In(i18n.Locale()).ImageShow(name) }
+
+// ImageShow says "Show {name}"
+// in the language of msgs.
+func (msgs Messages) ImageShow(name string) string {
+	return Catalog.Format(msgs.locale, "imageShow", map[string]any{"name": name})
+}
+
 // ImageZoomOut says "Zoom Out"
 // in the language the app shows.
 func ImageZoomOut() string { return In(i18n.Locale()).ImageZoomOut() }

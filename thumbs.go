@@ -36,7 +36,7 @@ type thumb struct {
 }
 
 const (
-	thumbPixels  = 192      // a thumbnail's longer side, in pixels
+	thumbPixels  = 800      // a thumbnail's longer side, in pixels: a card's, at 2x
 	thumbBytes   = 16 << 20 // the largest file of this machine read for one
 	thumbRemote  = 4 << 20  // of a host, whose reply shares its connection
 	thumbRecheck = 3 * time.Second
@@ -181,7 +181,7 @@ func thumbBitmap(data []byte, err error) *ui.Bitmap {
 // pruneThumbs forgets the thumbnails no pane showed for a minute, once
 // there are many.
 func (a *App) pruneThumbs() {
-	if len(a.thumbs) < 200 {
+	if len(a.thumbs) < 64 {
 		return
 	}
 	for k, th := range a.thumbs {
@@ -191,15 +191,86 @@ func (a *App) pruneThumbs() {
 	}
 }
 
-// The cards of a line's images show in a row of their own under it, which
-// the terminal makes room for (terminal.Gap): thumbSide DIPs square,
-// thumbPad above and below, thumbGap apart.
+// The cards of a line's images show in a room of their own under it, which
+// the terminal makes (terminal.Gap), sized as Claude's apps show a
+// message's images: one image up to cardOne DIPs tall, several each within
+// cardW by cardH, side by side and wrapping, each in its own shape; up to
+// three narrow to sit in one row of a narrow pane. A wide
+// picture shows centred in a card at least cardMinH tall, or half its
+// width when narrower. All scale down
+// together, by cardScales, for what shows to fit in half the pane.
 const (
-	thumbSide = 96
-	thumbPad  = 6
-	thumbGap  = 8
-	thumbRow  = thumbSide + 2*thumbPad
+	cardOne    = 384
+	cardW      = 288
+	cardH      = 192
+	cardMinH   = 144
+	cardNarrow = 120 // the least a card of several narrows to, to sit beside the others
+	imgGap     = 8
+	imgPad     = 8
+	cardAspect = 4.0 / 3 // a picture's shape while it is read
 )
+
+var cardScales = []float32{1, 0.75, 0.5, 0.375}
+
+// cardSize is the card of a picture of aspect (width over height), one of
+// n on its line, at scale s, in a room width wide.
+func cardSize(aspect float32, n int, s, width float32) (w, h float32) {
+	maxW, maxH := width, cardOne*s
+	if n > 1 {
+		// Up to three side by side in a narrow pane, as long as each
+		// stays cardNarrow wide.
+		k := float32(min(n, 3))
+		maxW, maxH = min(cardW*s, width, max((width-imgGap*(k-1))/k, cardNarrow)), cardH*s
+	}
+	if aspect <= 0 {
+		aspect = cardAspect
+	}
+	w = min(maxW, aspect*maxH)
+	h = min(max(w/aspect, min(cardMinH*s, maxW/2)), maxH)
+	return w, h
+}
+
+// flowCards places cards of sizes from the left of a room width wide,
+// side by side and wrapping, each at the bottom of its row: their
+// rectangles from the room's top left, and the height they take with
+// imgPad above and below.
+func flowCards(sizes [][2]float32, width float32) ([]ui.Rect, float32) {
+	out := make([]ui.Rect, len(sizes))
+	y := float32(imgPad)
+	for i := 0; i < len(sizes); {
+		j, x, rowH := i, float32(0), float32(0)
+		for j < len(sizes) && (j == i || x+sizes[j][0] <= width) {
+			out[j] = ui.Rect{X: x, W: sizes[j][0], H: sizes[j][1]}
+			x += sizes[j][0] + imgGap
+			rowH = max(rowH, sizes[j][1])
+			j++
+		}
+		for k := i; k < j; k++ {
+			out[k].Y = y + rowH - out[k].H
+		}
+		y += rowH + imgGap
+		i = j
+	}
+	return out, y - imgGap + imgPad
+}
+
+// wholeRows rounds a height up to whole rows of cellH, so that no row shows
+// cut at the pane's top.
+func wholeRows(h, cellH float32) float32 {
+	return float32(math.Ceil(float64(h/cellH-0.001))) * cellH
+}
+
+// aspectOf is a thumbnail's width over its height, or 0.
+func aspectOf(th *thumb) float32 {
+	if th == nil || th.bm == nil {
+		return 0
+	}
+	w, h := th.bm.Size()
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	return float32(w) / float32(h)
+}
 
 // lineEnd is the last row of the line that row is on: the rows after it
 // go on with it while the one before reaches about the grid's width, as a
@@ -216,23 +287,6 @@ func lineEnd(g terminal.ScreenGrid, row int) int {
 		end++
 	}
 	return end
-}
-
-// layoutCards places n cards side by side in a line's room under row, from
-// the grid's left, as many as fit its width: in DIPs relative to the
-// terminal's view, with g.Gaps.
-func layoutCards(g terminal.ScreenGrid, row, n int, room float32) []ui.Rect {
-	gap := g.Gap(row, room)
-	var out []ui.Rect
-	x, right := gap.X, gap.X+gap.W
-	for range n {
-		if x+thumbSide > right {
-			break
-		}
-		out = append(out, ui.Rect{X: x, Y: gap.Y + (room-thumbSide)/2, W: thumbSide, H: thumbSide})
-		x += thumbSide + thumbGap
-	}
-	return out
 }
 
 // imageMark matches the placeholder Claude Code shows for an image pasted
@@ -352,10 +406,11 @@ func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 
 // imageThumbs marks the paths of images a pane's terminal shows, and the
 // placeholders of images pasted into an agent there, and shows their
-// cards in a row the terminal makes room for under each line: each
-// placeholder once, at its first place, the lowest lines first, moving at most half
-// the pane out of view. A click shows the image large over the window, and Command over
-// a card shows it larger, as over a path.
+// cards in a room the terminal makes under each line: each placeholder
+// once, at its first line, the lowest lines first, moving at most half the
+// pane out of view. A click shows the image large over the window, with
+// the pane's other cards a step away, and Command over a card shows it
+// larger, as over a path.
 func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *proto.Pane, term *terminal.Terminal, termBox ui.Rect) {
 	paths, g := term.ScreenPaths()
 	if len(paths) == 0 || g.CellH <= 0 {
@@ -370,7 +425,11 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		return
 	}
 	h := a.hostOf(p.ID)
-	sid, pid := s.ID, p.ID
+	sid, pid, dir := s.ID, p.ID, a.workDir(p.ID)
+	// tmux keeps its status line at the bottom.
+	if p.Tmux != "" {
+		g.Footer = 1
+	}
 	type image struct {
 		sp   terminal.ScreenPath
 		link string
@@ -382,8 +441,9 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return x.Col0 - y.Col0
 	})
-	lines := map[int][]image{}
+	all := map[int][]image{}
 	var ends []int
+	occurs := map[string][]int{} // the lines each placeholder shows on
 	for _, sp := range paths {
 		link := sp.Path
 		if sp.Mark {
@@ -395,82 +455,142 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			continue
 		}
 		end := lineEnd(g, sp.EndRow)
-		if _, ok := lines[end]; !ok {
+		if _, ok := all[end]; !ok {
 			ends = append(ends, end)
 		}
-		lines[end] = append(lines[end], image{sp: sp, link: link})
+		all[end] = append(all[end], image{sp: sp, link: link})
+		if sp.Mark && !slices.Contains(occurs[sp.Path], end) {
+			occurs[sp.Path] = append(occurs[sp.Path], end)
+		}
 	}
-	// From the lowest line up, while the line's first row stays in the
-	// pane and the rows moved out of it take at most half of it: only
-	// these lines' images are read. A line whose images are still read
-	// counts as if shown, so that no more are read above it.
 	slices.Sort(ends)
-	// Rooms are whole rows, so that no row shows cut at the pane's top;
-	// blank rows at the top go out of view freely.
-	room := float32(math.Ceil(float64(thumbRow/g.CellH))) * g.CellH
+	// Claude Code repeats a placeholder under the message: it gets one
+	// card, on the line at (assigned to).
+	at := map[string]int{}
+	for m, ls := range occurs {
+		at[m] = slices.Min(ls)
+	}
+	linesOf := func() map[int][]image {
+		out := map[int][]image{}
+		for end, imgs := range all {
+			for _, im := range imgs {
+				if im.sp.Mark && (at[im.sp.Path] != end || slices.ContainsFunc(out[end], func(o image) bool { return o.sp.Mark && o.sp.Path == im.sp.Path })) {
+					continue
+				}
+				out[end] = append(out[end], im)
+			}
+		}
+		return out
+	}
+	lines := linesOf()
 	blankTop := 0
 	for blankTop < len(g.Ends) && g.Ends[blankTop] == 0 {
 		blankTop++
 	}
+	// The rows moved out of view take at most half the pane; blank rows at
+	// the top go freely.
 	budget := float32(len(g.Ends))*g.CellH/2 + float32(blankTop)*g.CellH
-	var gaps []terminal.Gap
-	var placed []int
-	for i := len(ends) - 1; i >= 0; i-- {
-		end := lines[ends[i]]
-		first := end[0].sp
-		g.Gaps = append(gaps, terminal.Gap{Row: ends[i], Height: room, Path: first.Path, PathRow: first.EndRow})
-		if g.Lift(0) > budget || g.Lift(first.Row) > float32(first.Row)*g.CellH {
-			break
-		}
-		var shown []image
-		waiting := false
-		for _, im := range end {
-			im.th = a.thumbFor(h, pid, im.link)
-			switch {
-			case im.th.bm != nil && im.th.path != "":
-				shown = append(shown, im)
-			case !im.th.none:
-				waiting = true
-			}
-		}
-		lines[ends[i]] = shown
-		if len(shown) > 0 {
-			gaps = g.Gaps
-			placed = append(placed, ends[i])
-		} else if waiting {
-			gaps = g.Gaps
-		}
+	type room struct {
+		n     int // pictures on the line that are images, or may be
+		shown []image
 	}
-	// Claude Code repeats a placeholder under the message: one card, at
-	// the first line given room; a line left with none gives its room up.
-	slices.Reverse(placed)
-	seen := map[string]bool{}
-	ends = ends[:0]
-	for _, end := range placed {
-		kept := lines[end][:0]
-		for _, im := range lines[end] {
-			if im.sp.Mark && seen[im.sp.Path] {
+	// plan gives rooms from the lowest line up, at scale sc, while the
+	// line's first row stays in the pane and the rows moved out of it fit
+	// the budget: cut is the line that did not fit, or -1. Loading reads
+	// the images of the lines given room; a line whose images are still
+	// read keeps its room, so that the cards do not jump as they come.
+	plan := func(sc float32, load bool) (gaps []terminal.Gap, rooms map[int]room, cut int) {
+		rooms, cut = map[int]room{}, -1
+		g.Gaps = nil
+		for i := len(ends) - 1; i >= 0; i-- {
+			end := ends[i]
+			imgs := lines[end]
+			var sizes [][2]float32
+			n := 0
+			for _, im := range imgs {
+				if th := a.thumbs[thumbKey(h, dir, im.link)]; th == nil || !th.none {
+					n++
+				}
+			}
+			for _, im := range imgs {
+				if th := a.thumbs[thumbKey(h, dir, im.link)]; th == nil || !th.none {
+					w, ht := cardSize(aspectOf(th), n, sc, float32(g.Cols)*g.CellW)
+					sizes = append(sizes, [2]float32{w, ht})
+				}
+			}
+			if n == 0 {
 				continue
 			}
-			seen[im.sp.Path] = im.sp.Mark
-			kept = append(kept, im)
+			_, ht := flowCards(sizes, float32(g.Cols)*g.CellW)
+			first := imgs[0].sp
+			g.Gaps = append(gaps, terminal.Gap{Row: end, Height: wholeRows(ht, g.CellH), Path: first.Path, PathRow: first.EndRow, PathCol: first.Col0})
+			if g.Lift(0) > budget || g.Lift(first.Row) > float32(first.Row)*g.CellH {
+				cut = end
+				break
+			}
+			gaps = g.Gaps
+			r := room{n: n}
+			for _, im := range imgs {
+				if load {
+					im.th = a.thumbFor(h, pid, im.link)
+				} else {
+					im.th = a.thumbs[thumbKey(h, dir, im.link)]
+				}
+				if im.th != nil && im.th.bm != nil && im.th.path != "" {
+					r.shown = append(r.shown, im)
+				}
+			}
+			rooms[end] = r
 		}
-		lines[end] = kept
-		if len(kept) > 0 {
-			ends = append(ends, end)
+		return gaps, rooms, cut
+	}
+	sc := cardScales[len(cardScales)-1]
+	for _, k := range cardScales {
+		if _, _, cut := plan(k, false); cut < 0 {
+			sc = k
+			break
 		}
 	}
-	gaps = slices.DeleteFunc(gaps, func(gp terminal.Gap) bool {
-		return len(lines[gp.Row]) == 0
-	})
+	gaps, rooms, cut := plan(sc, true)
+	// A placeholder whose line got no room goes to a later line that did.
+	if cut >= 0 {
+		moved := false
+		for m, ls := range occurs {
+			if at[m] <= cut {
+				for _, l := range ls {
+					if l > cut {
+						at[m], moved = l, true
+						break
+					}
+				}
+			}
+		}
+		if moved {
+			lines = linesOf()
+			gaps, rooms, _ = plan(sc, true)
+		}
+	}
 	slices.Reverse(gaps)
-	term.SetGaps(gaps)
+	term.SetGapsAbove(gaps, g.Footer)
 	g.Gaps = gaps
-	for _, end := range ends {
-		imgs := lines[end]
-		rects := layoutCards(g, end, len(imgs), gaps[0].Height)
-		for i, im := range imgs[:len(rects)] {
-			sp, r, th := im.sp, rects[i], im.th
+	var shownPaths []cardRef
+	for _, gp := range gaps {
+		r := rooms[gp.Row]
+		if len(r.shown) == 0 {
+			continue
+		}
+		width := float32(g.Cols) * g.CellW
+		sizes := make([][2]float32, len(r.shown))
+		for i, im := range r.shown {
+			w, ht := cardSize(aspectOf(im.th), r.n, sc, width)
+			sizes[i] = [2]float32{w, ht}
+		}
+		rects, ht := flowCards(sizes, width)
+		box := g.Gap(gp.Row, gp.Height)
+		dy := (gp.Height - ht) / 2
+		for i, im := range r.shown {
+			sp, th := im.sp, im.th
+			rc := ui.Rect{X: box.X + rects[i].X, Y: box.Y + dy + rects[i].Y, W: rects[i].W, H: rects[i].H}
 			key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0) + "-" + itoa(sp.EndRow)
 			line := func(k string, row, col0, col1 int) {
 				at := g.Cells(row, col0, col1)
@@ -482,19 +602,31 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 				line("-line2", sp.EndRow, sp.EndCol0, sp.EndCol1)
 			}
 			path, name := th.path, pathBase(th.path)
-			b := ui.ButtonBase(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-				Radius(6).Border(1, pal.divider).Clip().Label(locales.ImageOpenThumb(name)).Tooltip(name)
+			shownPaths = append(shownPaths, cardRef{path: path, bm: th.bm})
+			b := ui.ButtonBase(c.Key(key)).Absolute().Left(rc.X).Top(rc.Y).Size(rc.W, rc.H).
+				Radius(8).Border(1, pal.divider).Background(pal.chip).Clip().Label(locales.ImageOpenThumb(name)).Tooltip(name)
 			if b.Clicked() {
 				a.defer_(func() { a.openLightbox(sid, pid, path) })
 			}
 			if b.Hovered() && c.Modifiers()&ui.Cmd != 0 {
-				a.imagePeek(pid, path, r, termBox)
+				a.imagePeek(pid, path, rc, termBox)
 			}
 			b.Children(func() {
-				ui.Image(c, th.bm).Fill().Fit(ui.Cover)
+				ui.Image(c, th.bm).Fill().Fit(ui.Contain)
 			})
 		}
 	}
+	if a.cards == nil {
+		a.cards = map[string][]cardRef{}
+	}
+	a.cards[pid] = shownPaths
+}
+
+// cardRef is a card a pane shows: its image's file on the pane's host, and
+// its thumbnail.
+type cardRef struct {
+	path string
+	bm   *ui.Bitmap
 }
 
 // viewerRel is how the viewer's header names a file of a pane's host:

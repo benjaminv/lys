@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -191,19 +192,51 @@ func (a *App) imageCanvas(c *ui.Context, fv *fileView, w, h float32, pannable bo
 	})
 }
 
-// lightbox is an image opened from a thumbnail in a pane, shown large over
-// the window, as Claude's apps show one: with the viewer's zoom and drag,
-// and a button to open it in the viewer.
+// lightbox is an image opened from a card in a pane, shown large over the
+// window, as Claude's apps show one: with the viewer's zoom and drag, a
+// button to open it in the viewer, and the pane's other cards a step away,
+// by the arrows, the arrow keys or the strip of them along the bottom.
 type lightbox struct {
-	sid  string
-	fv   *fileView
-	open bool
+	sid, pane string
+	items     []cardRef
+	fvs       []*fileView // read as shown, the one shown and those beside it kept
+	at        int
+	open      bool
 }
 
-// openLightbox shows a file of a pane's host large over the window.
+// openLightbox shows a file of a pane's host large over the window, among
+// the cards the pane shows.
 func (a *App) openLightbox(sid, pid, path string) {
 	a.closePeek()
-	a.lightbox = &lightbox{sid: sid, fv: &fileView{pane: pid, path: path, rel: pathBase(path)}, open: true}
+	items := slices.Clone(a.cards[pid])
+	at := slices.IndexFunc(items, func(r cardRef) bool { return r.path == path })
+	if at < 0 {
+		items, at = []cardRef{{path: path}}, 0
+	}
+	a.lightbox = &lightbox{sid: sid, pane: pid, items: items, fvs: make([]*fileView, len(items)), at: at, open: true}
+}
+
+// shown is the file the lightbox shows.
+func (lb *lightbox) shown() *fileView {
+	if lb.fvs[lb.at] == nil {
+		p := lb.items[lb.at].path
+		lb.fvs[lb.at] = &fileView{pane: lb.pane, path: p, rel: pathBase(p)}
+	}
+	return lb.fvs[lb.at]
+}
+
+// show goes to the card at i, forgetting the pictures read of those not
+// beside it.
+func (lb *lightbox) show(i int) {
+	if i < 0 || i >= len(lb.items) {
+		return
+	}
+	lb.at = i
+	for j := range lb.fvs {
+		if j < i-1 || j > i+1 {
+			lb.fvs[j] = nil
+		}
+	}
 }
 
 // lightboxView is the large image over the window, while open: Escape or
@@ -213,21 +246,29 @@ func (a *App) lightboxView(c *ui.Context, pal *palette) {
 	if lb == nil {
 		return
 	}
-	fv := lb.fv
+	fv := lb.shown()
 	h := a.hostOf(fv.pane)
 	if !fv.busy && fv.fetched.IsZero() && h.cl != nil {
 		a.loadFile(h.cl, fv, "")
 	}
+	many := len(lb.items) > 1
 	toViewer := false
 	ui.DialogBase(c.Key("lightbox"), &lb.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(pal.overlay)
 		floating(panel.WidthPercent(88).HeightPercent(88).Radius(14).Background(pal.popover).Clip(), pal).Label(fv.rel)
+		if many {
+			c.OnWindowShortcut(0, ui.KeyLeft, func() { lb.show(lb.at - 1) })
+			c.OnWindowShortcut(0, ui.KeyRight, func() { lb.show(lb.at + 1) })
+		}
 		ui.Row(c.Key("lb-hdr")).Height(headerH).Shrink(0).AlignItems(ui.Center).Padding(0, 10, 0, 16).Gap(8).Children(func() {
 			ui.Icon(c, fileIcon).Size(14, 14).TextColor(pal.textFaint).Shrink(0)
 			ui.Text(c, fv.rel).FontSize(14).FontWeight(600).TextColor(pal.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(fv.path)
 			if fv.img != nil {
 				pw, ph := fv.img.Size()
 				ui.Text(c, itoa(pw)+" × "+itoa(ph)).FontSize(12.5).FontFeatures("tnum").TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(4).MinWidth(0)
+			}
+			if many {
+				ui.Text(c, locales.ImageCount(itoa(lb.at+1), itoa(len(lb.items)))).FontSize(12.5).FontFeatures("tnum").TextColor(pal.textMuted).SingleLine().Shrink(0)
 			}
 			ui.Box(c).Grow(1)
 			if fv.img != nil {
@@ -253,7 +294,14 @@ func (a *App) lightboxView(c *ui.Context, pal *palette) {
 			default:
 				ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
 			}
+			if many {
+				a.lightboxArrow(c, pal, "lb-prev", chevronLeftIcon, locales.ImagePrevious(), lb.at > 0, true, func() { lb.show(lb.at - 1) })
+				a.lightboxArrow(c, pal, "lb-next", chevronIcon, locales.ImageNext(), lb.at < len(lb.items)-1, false, func() { lb.show(lb.at + 1) })
+			}
 		})
+		if many {
+			a.lightboxStrip(c, pal, lb)
+		}
 	})
 	if toViewer {
 		lb.open = false
@@ -264,4 +312,67 @@ func (a *App) lightboxView(c *ui.Context, pal *palette) {
 		a.lightbox = nil
 		a.focusTerminal()
 	}
+}
+
+// lightboxArrow is the round button at the left or right of the picture
+// that goes to the card before or after, hidden at the first or last.
+func (a *App) lightboxArrow(c *ui.Context, pal *palette, key string, icon *ui.SVG, label string, on, left bool, fn func()) {
+	if !on {
+		return
+	}
+	b := ui.ButtonBase(c.Key(key)).Absolute().TopPercent(50).Size(36, 36).Radius(18).Center().
+		Background(pal.popover).Border(1, pal.divider).TextColor(pal.textMuted).Label(label).Tooltip(label)
+	if left {
+		b.Left(14)
+	} else {
+		b.Right(14)
+	}
+	b.Translate(0, -18)
+	if b.Hovered() {
+		b.TextColor(pal.text)
+	}
+	if b.Clicked() {
+		fn()
+	}
+	b.Children(func() { ui.Icon(c, icon).Size(16, 16) })
+}
+
+// lightboxStrip is the row of the cards along the lightbox's bottom, the
+// one shown marked: a click shows one.
+func (a *App) lightboxStrip(c *ui.Context, pal *palette, lb *lightbox) {
+	const side = 52
+	// Centred while it fits, scrolling sideways once it does not.
+	ui.Row(c.Key("lb-strip-box")).Height(side + 20).Shrink(0).Justify(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c.Key("lb-strip")).Height(side + 20).Shrink(1).MinWidth(0).Children(func() {
+			ui.Row(c.Key("lb-strip-row")).Height(side+20).Padding(10, 16, 10, 16).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				for i, it := range lb.items {
+					w := float32(side)
+					if it.bm != nil {
+						if pw, ph := it.bm.Size(); pw > 0 && ph > 0 {
+							w = min(max(side*float32(pw)/float32(ph), side*0.6), side*2)
+						}
+					}
+					name := pathBase(it.path)
+					b := ui.ButtonBase(c.Key("lb-strip-"+itoa(i))).Size(w, side).Shrink(0).Radius(6).Clip().Background(pal.chip).
+						Label(locales.ImageShow(name)).Tooltip(name)
+					if i == lb.at {
+						b.Border(2, pal.accent)
+					} else {
+						b.Border(1, pal.divider).Opacity(0.7)
+						if b.Hovered() {
+							b.Opacity(1)
+						}
+					}
+					if b.Clicked() {
+						lb.show(i)
+					}
+					b.Children(func() {
+						if it.bm != nil {
+							ui.Image(c, it.bm).Fill().Fit(ui.Cover)
+						}
+					})
+				}
+			})
+		})
+	})
 }

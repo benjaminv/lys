@@ -91,8 +91,8 @@ func TestImageThumbnailInPane(t *testing.T) {
 	if !ok1 || !ok2 {
 		t.Fatalf("thumbnails shown: shot.png %v, tight.png %v", ok1, ok2)
 	}
-	if a1.Y != a2.Y || a2.X <= a1.X+a1.W-1 || a1.H != thumbSide {
-		t.Errorf("the two are not %v cards side by side in one row: %+v, %+v", thumbSide, a1, a2)
+	if a1.Y != a2.Y || a2.X <= a1.X+a1.W-1 || a1.H != a2.H || a1.W < 1.9*a1.H {
+		t.Errorf("the two are not cards in their shape side by side in one row: %+v, %+v", a1, a2)
 	}
 	// Under the line, from the pane's left, with "next" right under them.
 	_, g := term.ScreenPaths()
@@ -108,12 +108,43 @@ func TestImageThumbnailInPane(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "thumbs-opened")
-	if a.lightbox == nil || a.lightbox.fv.path != filepath.Join(dir, "shot.png") || a.lightbox.fv.pane != "a" {
-		t.Fatalf("the click showed %+v", a.lightbox)
+	lb := a.lightbox
+	if lb == nil || lb.shown().path != filepath.Join(dir, "shot.png") || lb.pane != "a" || len(lb.items) != 2 {
+		t.Fatalf("the click showed %+v", lb)
+	}
+	// The pane's other card is a step away: the arrow, the arrow keys and
+	// the strip go through them.
+	if _, ok := tt.Find(locales.ImagePrevious()); ok {
+		t.Error("a previous arrow on the first card")
+	}
+	if err := tt.Click(locales.ImageNext()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if lb.at != 1 || lb.shown().path != filepath.Join(dir, "tight.png") {
+		t.Fatalf("next showed %d, %s", lb.at, lb.shown().path)
+	}
+	if _, ok := tt.Find(locales.ImageNext()); ok {
+		t.Error("a next arrow on the last card")
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if lb.at != 0 {
+		t.Fatalf("the left arrow key showed %d", lb.at)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if err := tt.Click(locales.ImageShow("shot.png")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if lb.at != 0 {
+		t.Fatalf("the strip's first showed %d", lb.at)
 	}
 	// Its picture lands, as loadFile's update brings it; Open in Viewer
 	// opens it in the viewer, and closes it.
-	a.lightbox.fv.img, a.lightbox.fv.fetched = testPicture(t, 80, 40), time.Now()
+	lb.shown().img, lb.shown().fetched = testPicture(t, 80, 40), time.Now()
+	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "lightbox")
 	if _, ok := tt.Find(locales.ImageFit()); !ok {
@@ -156,21 +187,44 @@ func TestLineEndAndCards(t *testing.T) {
 	if got := lineEnd(g, 0); got != 8 {
 		t.Errorf("20 full rows join to %d, want 8", got)
 	}
-	g.Ends = []int{95, 100, 40, 0, 20, 30, 99}
-	rects := layoutCards(g, 0, 20, thumbRow)
-	if len(rects) != 7 {
-		t.Fatalf("%d cards fit 800 DIPs, want 7", len(rects))
+}
+
+// Cards are sized as Claude's apps show a message's images: one up to
+// cardOne tall, several each within cardW by cardH, in their own shape, a
+// wide one centred in a card at least cardMinH tall; side by side,
+// wrapping, each at the bottom of its row.
+func TestCardSizes(t *testing.T) {
+	for _, c := range []struct {
+		aspect float32
+		n      int
+		s, w   float32
+		cw, ch float32
+	}{
+		{1.25, 1, 1, 800, 480, 384},
+		{1.25, 2, 1, 800, 240, 192},
+		{3.4, 3, 1, 800, 784.0 / 3, 784.0 / 6},
+		{1.25, 2, 1, 500, 240, 192},
+		{1.25, 4, 1, 300, 120, 96},
+		{1, 1, 1, 200, 200, 200},
+		{1.25, 1, 0.5, 800, 240, 192},
+		{0, 2, 1, 800, 256, 192},
+	} {
+		if w, h := cardSize(c.aspect, c.n, c.s, c.w); w != c.cw || h != c.ch {
+			t.Errorf("cardSize(%v, %d, %v, %v) = %v × %v, want %v × %v", c.aspect, c.n, c.s, c.w, w, h, c.cw, c.ch)
+		}
 	}
-	if r := rects[0]; r.X != 0 || r.Y != 16+thumbPad || r.W != thumbSide || r.H != thumbSide {
-		t.Errorf("the first is %+v", r)
+	rects, h := flowCards([][2]float32{{288, 144}, {288, 144}, {285, 192}, {258, 190}}, 900)
+	if rects[0].Y != imgPad+192-144 || rects[2].Y != imgPad || rects[1].X != 288+imgGap || rects[2].X != 2*(288+imgGap) {
+		t.Errorf("the first row is %+v", rects[:3])
 	}
-	if rects[1].X != thumbSide+thumbGap || rects[1].Y != rects[0].Y {
-		t.Errorf("the second is %+v", rects[1])
+	if r := rects[3]; r.X != 0 || r.Y != imgPad+192+imgGap {
+		t.Errorf("the fourth, wrapped, is %+v", r)
 	}
-	// With room made under row 4, row 0's room is lifted by it.
-	g.Gaps = []terminal.Gap{{Row: 0, Height: thumbRow}, {Row: 4, Height: thumbRow}}
-	if r := layoutCards(g, 0, 1, thumbRow)[0]; r.Y != 16+thumbPad-2*thumbRow {
-		t.Errorf("row 0's card with two rooms at %v", r.Y)
+	if h != imgPad+192+imgGap+190+imgPad {
+		t.Errorf("the cards take %v", h)
+	}
+	if wholeRows(100, 16) != 112 || wholeRows(96, 16) != 96 {
+		t.Errorf("whole rows of 100 and 96: %v, %v", wholeRows(100, 16), wholeRows(96, 16))
 	}
 }
 
@@ -309,7 +363,7 @@ func TestMarkThumbnailInPane(t *testing.T) {
 	tb, _ := tt.Find("Terminal")
 	at := func(r ui.Rect) ui.Rect { r.X, r.Y = r.X+tb.X, r.Y+tb.Y; return r }
 	msg, repeat := at(g.Cells(9, 0, 1)), at(g.Cells(10, 0, 1))
-	if r.H != thumbSide || r.Y < msg.Y+msg.H || repeat.Y < r.Y+r.H {
+	if r.H < 50 || r.W < 1.9*r.H || r.Y < msg.Y+msg.H || repeat.Y < r.Y+r.H {
 		t.Errorf("the card at %+v, the message at %+v, Claude's line at %+v", r, msg, repeat)
 	}
 	if len(g.Gaps) != 1 || g.Gaps[0].Row != 9 {
@@ -403,10 +457,12 @@ func TestCardsReadOnlyWhatFits(t *testing.T) {
 	term.Feed([]byte(b.String()))
 	tt.Frame()
 	tt.Frame()
-	// Half the pane holds rows*CellH/2 / thumbRow rooms; none is read yet,
-	// so each counts as shown.
+	// Half the pane holds rows*CellH/2 over the least room; none is read
+	// yet, so each counts as shown.
 	_, g := term.ScreenPaths()
-	most := int(float32(rows)*g.CellH/2/thumbRow) + 1
+	sc := cardScales[len(cardScales)-1]
+	_, ch := cardSize(0, 1, sc, float32(g.Cols)*g.CellW)
+	most := int(float32(rows)*g.CellH/2/wholeRows(ch+2*imgPad, g.CellH)) + 1
 	if n := len(a.thumbs); n == 0 || n > most {
 		t.Errorf("read %d images of %d lines, want at most %d", n, rows, most)
 	}
@@ -552,5 +608,111 @@ func TestCardsFullTextScreen(t *testing.T) {
 	}
 	if _, ok := tt.Find(locales.ImageOpenThumb("shot.png")); !ok {
 		t.Error("no card")
+	}
+}
+
+// Two sent messages with an image each, and the "⎿" lines Claude Code
+// repeats them on: where two rooms fit, both messages get their card, and
+// the repeats none.
+func TestMarksCardOncePerImage(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "paste-1.png"), filepath.Join(dir, "paste-2.png")
+	for _, p := range []string{one, two} {
+		if err := os.WriteFile(p, pngOf(60, 30), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	a.marks = map[string]map[string]string{"a": {"[Image #1]": one, "[Image #2]": two}}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	_, rows := term.Size()
+	var b strings.Builder
+	for i := range rows - 10 {
+		b.WriteString("output " + itoa(i) + "\r\n")
+	}
+	b.WriteString("> one [Image #1]\r\n  L  [Image #1]\r\n\r\n> two [Image #2]\r\n  L  [Image #2]\r\n\r\n  Done.\r\n\r\n> \r\n  auto mode on")
+	term.Feed([]byte("\x1b[?25l" + b.String()))
+	tt.Frame()
+	tt.Frame()
+	for k, th := range a.thumbs {
+		th.busy, th.checked, th.bm = false, time.Now(), thumbBitmap(pngOf(60, 30), nil)
+		th.path = one
+		if strings.HasSuffix(k, "paste-2.png") {
+			th.path = two
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "marks-once")
+	for _, n := range []string{"paste-1.png", "paste-2.png"} {
+		if _, ok := tt.Find(locales.ImageOpenThumb(n)); !ok {
+			t.Errorf("no card for %s", n)
+		}
+	}
+	_, g := term.ScreenPaths()
+	msg1, msg2 := rows-10, rows-7
+	if len(g.Gaps) != 2 || g.Gaps[0].Row != msg1 || g.Gaps[1].Row != msg2 {
+		t.Errorf("rooms under %+v, want rows %d and %d, the messages", g.Gaps, msg1, msg2)
+	}
+}
+
+// In a tmux pane, its status line on the bottom row stays, and the rows
+// under a room go down into the blank rows above it: a pasted image's
+// card shows right after /clear, at the top.
+func TestCardsTmuxFooter(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	s.Panes[0].Tmux = "board:3"
+	dir := t.TempDir()
+	one := filepath.Join(dir, "paste-1.png")
+	if err := os.WriteFile(one, pngOf(60, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	a.marks = map[string]map[string]string{"a": {"[Image #1]": one}}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	cols, rows := term.Size()
+	rule := strings.Repeat("─", cols)
+	term.Feed([]byte("\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" + rule + "\r\n> see [Image #1]\r\n" + rule + "\r\n  auto mode on" +
+		"\x1b[" + itoa(rows) + ";1HBOARD 1:cto 2:reviewer 3:builder*"))
+	tt.Frame()
+	tt.Frame()
+	_, g0 := term.ScreenPaths()
+	for _, th := range a.thumbs {
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), one
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "tmux-footer")
+	if _, ok := tt.Find(locales.ImageOpenThumb("paste-1.png")); !ok {
+		t.Fatal("no card at the top of a tmux pane")
+	}
+	_, g := term.ScreenPaths()
+	if g.Footer != 1 || len(g.Gaps) != 1 || g.Gaps[0].Row != 1 {
+		t.Fatalf("footer %d, gaps %+v", g.Footer, g.Gaps)
+	}
+	// Where rows are without rooms: the grid's top, a row down each.
+	at := func(row int) float32 { return g.Y + float32(row)*g.CellH }
+	if g.Cells(1, 0, 1).Y != at(1) {
+		t.Error("the input line moved")
+	}
+	if g.Cells(rows-1, 0, 1).Y != at(rows-1) || g0.Cells(rows-1, 0, 1).Y != at(rows-1) {
+		t.Error("tmux's status line moved")
+	}
+	if y := g.Cells(2, 0, 1).Y; y != at(2)+g.Gaps[0].Height {
+		t.Errorf("the box edge at %v, want %v, under the room", y, at(2)+g.Gaps[0].Height)
 	}
 }

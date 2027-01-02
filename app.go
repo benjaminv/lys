@@ -211,6 +211,7 @@ type App struct {
 	pasted       map[string]*pastedImages     // by pane, awaiting an agent's placeholders
 	marks        map[string]map[string]string // the images of placeholders, by pane
 	lightbox     *lightbox                    // an image shown large over the window
+	cards        map[string][]cardRef         // the cards each pane shows, in order
 	// from is the host whose program asked for the action being run (kero
 	// do), nil for the user's.
 	from   *host
@@ -718,6 +719,7 @@ func (a *App) dropTerm(id string) {
 	}
 	delete(a.pasted, id)
 	delete(a.marks, id)
+	delete(a.cards, id)
 	if a.find.pane == id {
 		a.find.pane = ""
 	}
