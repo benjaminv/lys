@@ -214,7 +214,8 @@ func (a *App) lightboxView(c *ui.Context, pal *palette) {
 		return
 	}
 	fv := lb.fv
-	if h := a.hostOf(fv.pane); !fv.busy && fv.fetched.IsZero() && h.cl != nil {
+	h := a.hostOf(fv.pane)
+	if !fv.busy && fv.fetched.IsZero() && h.cl != nil {
 		a.loadFile(h.cl, fv, "")
 	}
 	toViewer := false
@@ -247,6 +248,8 @@ func (a *App) lightboxView(c *ui.Context, pal *palette) {
 				a.sideMessage(c, pal, locales.ChangesBinary(), "")
 			case fv.err != "":
 				a.sideMessage(c, pal, locales.FilesCantReadFile(), fv.err)
+			case h.cl == nil && !fv.busy:
+				a.sideMessage(c, pal, locales.HostNotConnected(h.name), "")
 			default:
 				ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
 			}

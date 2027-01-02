@@ -165,11 +165,13 @@ func TestThumbRows(t *testing.T) {
 }
 
 // The images Lys pastes into a pane get the placeholders an agent shows
-// for them next, by number, not those it showed before.
+// for them next, by number, not those it showed before; a new
+// conversation's numbering, with an old one's placeholder still shown,
+// binds anew and forgets the old from there on.
 func TestBindMarks(t *testing.T) {
 	a := testApp(t)
 	mark := func(m string) terminal.ScreenPath { return terminal.ScreenPath{Path: m, Mark: true} }
-	a.pasted = map[string]*pastedImages{"a": {paths: []string{"/p/1.png", "/p/2.png"}, seen: map[string]bool{"[Image #9]": true}, at: time.Now()}}
+	a.pasted = map[string]*pastedImages{"a": {paths: []string{"/p/1.png", "/p/2.png"}, seen: map[string]int{"[Image #9]": 1}, at: time.Now()}}
 	a.bindMarks("a", []terminal.ScreenPath{mark("[Image #9]"), mark("[Image #10]")})
 	if a.pasted["a"] == nil {
 		t.Fatal("bound two images to one new placeholder")
@@ -181,10 +183,31 @@ func TestBindMarks(t *testing.T) {
 	if a.pasted["a"] != nil {
 		t.Error("the paste is still waiting")
 	}
+	// A new conversation: #10 still shown once, pasted as #10 again.
+	a.pasted["a"] = &pastedImages{paths: []string{"/p/new.png"}, seen: map[string]int{"[Image #10]": 1, "[Image #11]": 1}, at: time.Now()}
+	a.bindMarks("a", []terminal.ScreenPath{mark("[Image #10]"), mark("[Image #11]"), mark("[Image #10]")})
+	if got := a.marks["a"]; got["[Image #10]"] != "/p/new.png" || got["[Image #11]"] != "" {
+		t.Errorf("after the new #10: %v", got)
+	}
 	a.pasted["a"] = &pastedImages{paths: []string{"/p/3.png"}, at: time.Now().Add(-time.Minute)}
 	a.bindMarks("a", []terminal.ScreenPath{mark("[Image #12]")})
 	if a.marks["a"]["[Image #12]"] != "" || a.pasted["a"] != nil {
 		t.Error("an old paste bound a placeholder")
+	}
+	// A BMP gets no placeholder from Claude Code: it waits for none.
+	if markable("/p/a.bmp") || !markable("/p/A.JPG") {
+		t.Error("markable is wrong about .bmp or .JPG")
+	}
+	// Pastes before the first placeholder shows queue.
+	a.terms["a"] = &termEntry{}
+	a.pasted["a"] = &pastedImages{paths: []string{"/p/x.png"}, at: time.Now()}
+	a.notePaste("a", []string{"/p/y.png", "/p/z.bmp"})
+	if got := a.pasted["a"].paths; len(got) != 2 || got[1] != "/p/y.png" {
+		t.Errorf("queued %v, want x.png then y.png", got)
+	}
+	a.dropTerm("a")
+	if a.pasted["a"] != nil || a.marks["a"] != nil {
+		t.Error("a dropped pane keeps its pastes and placeholders")
 	}
 }
 
@@ -236,5 +259,43 @@ func TestThumbRefusesHugeImage(t *testing.T) {
 	}
 	if tooManyPixels(pngOf(100, 100)) {
 		t.Error("a 100 × 100 PNG is refused")
+	}
+}
+
+// A placeholder Claude Code shows for a pasted image gets the image's
+// thumbnail under it, as it shows on the line of the message sent, over
+// the blank cells of the lines under that.
+func TestMarkThumbnailInPane(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "paste-1.png")
+	if err := os.WriteFile(path, pngOf(60, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Feed([]byte("> testing screenshot [Image #3]\r\n  L  [Image #3]\r\n\r\n  Ran 1 shell command\r\n"))
+	a.terms["a"] = &termEntry{term: term}
+	a.marks = map[string]map[string]string{"a": {"[Image #3]": path}}
+	tt := ui.NewTester(a.view, 1100, 640)
+	tt.Frame()
+	tt.Frame()
+	if len(a.thumbs) != 1 {
+		t.Fatalf("thumbnails asked for %d images, want 1: %v", len(a.thumbs), a.thumbs)
+	}
+	for _, th := range a.thumbs {
+		th.busy, th.checked, th.path, th.bm = false, time.Now(), path, thumbBitmap(pngOf(60, 30), nil)
+	}
+	tt.Frame()
+	shot(t, tt, "mark-thumb")
+	r, ok := tt.Find(locales.ImageOpenThumb("paste-1.png"))
+	if !ok {
+		t.Fatal("no thumbnail for the placeholder")
+	}
+	if r.H < 30 {
+		t.Errorf("the thumbnail is %v tall, want the three blank rows under the message", r.H)
 	}
 }

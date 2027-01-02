@@ -229,12 +229,23 @@ func layoutThumbs(g terminal.ScreenGrid, row, col, rows, n int) []ui.Rect {
 var imageMark = regexp.MustCompile(`\[Image #\d+\]`)
 
 // pastedImages are images Lys pasted into a pane, as paths on its host,
-// for an agent's placeholders that show next (imageMark): the marks the
-// pane showed before, seen, are none of theirs.
+// in order, for the placeholders an agent shows next (imageMark): seen
+// counts each placeholder the pane showed as they were pasted, as a new
+// conversation may number one as an old one still shown did.
 type pastedImages struct {
 	paths []string
-	seen  map[string]bool
+	seen  map[string]int
 	at    time.Time
+}
+
+// markable reports whether Claude Code takes a pasted file as an image,
+// which it shows a placeholder for.
+func markable(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
 }
 
 // notePaste keeps the images pasted into a pane, of the paths typed there,
@@ -242,25 +253,41 @@ type pastedImages struct {
 func (a *App) notePaste(id string, paths []string) {
 	var imgs []string
 	for _, p := range paths {
-		if isImage(p) {
+		if markable(p) {
 			imgs = append(imgs, p)
 		}
 	}
-	e := a.terms[id]
-	if len(imgs) == 0 || e == nil || e.term == nil {
+	if len(imgs) == 0 {
 		return
-	}
-	seen := map[string]bool{}
-	sps, _ := e.term.ScreenPaths()
-	for _, sp := range sps {
-		if sp.Mark {
-			seen[sp.Path] = true
-		}
 	}
 	if a.pasted == nil {
 		a.pasted = map[string]*pastedImages{}
 	}
-	a.pasted[id] = &pastedImages{paths: imgs, seen: seen, at: time.Now()}
+	// Pasted again before the last showed its placeholders: they queue.
+	if pi := a.pasted[id]; pi != nil && time.Since(pi.at) <= markWait {
+		pi.paths, pi.at = append(pi.paths, imgs...), time.Now()
+		return
+	}
+	e := a.terms[id]
+	if e == nil || e.term == nil {
+		return
+	}
+	sps, _ := e.term.ScreenPaths()
+	a.pasted[id] = &pastedImages{paths: imgs, seen: markCounts(sps), at: time.Now()}
+}
+
+// markWait is how long pasted images wait for their placeholders.
+const markWait = 15 * time.Second
+
+// markCounts counts the placeholders shown.
+func markCounts(sps []terminal.ScreenPath) map[string]int {
+	n := map[string]int{}
+	for _, sp := range sps {
+		if sp.Mark {
+			n[sp.Path]++
+		}
+	}
+	return n
 }
 
 // markNumber is the number of a placeholder, as 12 of "[Image #12]".
@@ -270,21 +297,23 @@ func markNumber(m string) int {
 }
 
 // bindMarks gives the images last pasted into a pane the placeholders that
-// showed since, the highest numbers in order: an agent numbers them as
-// they come.
+// showed since, shown more often than as they were pasted, the highest
+// numbers in order: an agent numbers them as they come. A placeholder
+// numbered as one bound before starts a conversation anew: those from it
+// on are forgotten.
 func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 	pi := a.pasted[id]
 	if pi == nil {
 		return
 	}
-	if time.Since(pi.at) > 15*time.Second {
+	if time.Since(pi.at) > markWait {
 		delete(a.pasted, id)
 		return
 	}
 	var fresh []string
-	for _, sp := range sps {
-		if sp.Mark && !pi.seen[sp.Path] && !slices.Contains(fresh, sp.Path) {
-			fresh = append(fresh, sp.Path)
+	for m, n := range markCounts(sps) {
+		if n > pi.seen[m] {
+			fresh = append(fresh, m)
 		}
 	}
 	if len(fresh) < len(pi.paths) {
@@ -297,6 +326,12 @@ func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 	}
 	if a.marks[id] == nil {
 		a.marks[id] = map[string]string{}
+	}
+	from := markNumber(fresh[0])
+	for m := range a.marks[id] {
+		if markNumber(m) >= from {
+			delete(a.marks[id], m)
+		}
 	}
 	for i, m := range fresh {
 		a.marks[id][m] = pi.paths[i]

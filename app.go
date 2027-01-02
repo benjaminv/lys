@@ -716,6 +716,8 @@ func (a *App) dropTerm(id string) {
 		}
 		delete(a.terms, id)
 	}
+	delete(a.pasted, id)
+	delete(a.marks, id)
 	if a.find.pane == id {
 		a.find.pane = ""
 	}
