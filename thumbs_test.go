@@ -23,7 +23,7 @@ import (
 // A picture decodes at most thumbPixels on its longer side.
 func TestThumbBitmapIsSmall(t *testing.T) {
 	var buf bytes.Buffer
-	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1000, 500)))
+	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2*thumbPixels, thumbPixels)))
 	bm := thumbBitmap(buf.Bytes(), nil)
 	if bm == nil {
 		t.Fatal("no thumbnail")
@@ -134,6 +134,9 @@ func TestImageThumbnailInPane(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
+	if lb.at != 1 {
+		t.Fatalf("the right arrow key showed %d", lb.at)
+	}
 	if err := tt.Click(locales.ImageShow("shot.png")); err != nil {
 		t.Fatal(err)
 	}
@@ -714,5 +717,104 @@ func TestCardsTmuxFooter(t *testing.T) {
 	}
 	if y := g.Cells(2, 0, 1).Y; y != at(2)+g.Gaps[0].Height {
 		t.Errorf("the box edge at %v, want %v, under the room", y, at(2)+g.Gaps[0].Height)
+	}
+}
+
+// Three cards sit in one row of a narrow pane whatever its width, as
+// float rounding could wrap the third.
+func TestThreeCardsInARow(t *testing.T) {
+	// From 57 columns three keep cardNarrow wide.
+	for cols := 57; cols <= 140; cols++ {
+		width := float32(cols) * 6.6
+		w, h := cardSize(1.5, 3, 1, width)
+		rects, _ := flowCards([][2]float32{{w, h}, {w, h}, {w, h}}, width)
+		if rects[2].Y != rects[0].Y {
+			t.Errorf("%d columns: the third card wraps", cols)
+		}
+	}
+	// A very tall picture's card keeps some width.
+	if w, _ := cardSize(0.05, 1, 1, 800); w < 64 {
+		t.Errorf("a tall picture's card is %v wide", w)
+	}
+}
+
+// Stepping keeps the pictures read of the one shown and those beside it
+// only.
+func TestLightboxStepForgets(t *testing.T) {
+	lb := &lightbox{items: make([]cardRef, 5), fvs: make([]*fileView, 5)}
+	for i := range lb.fvs {
+		lb.fvs[i] = &fileView{}
+	}
+	lb.show(3)
+	for i, fv := range lb.fvs {
+		if kept := i >= 2 && i <= 4; (fv != nil) != kept {
+			t.Errorf("after showing 3, picture %d kept %v", i, fv != nil)
+		}
+	}
+	lb.show(7)
+	if lb.at != 3 {
+		t.Errorf("showing past the end moved to %d", lb.at)
+	}
+}
+
+// A line at the pane's top that no room fits, as an old message's image,
+// does not shrink the newest: it shows at its full size. With no path
+// shown the pane's cards are forgotten.
+func TestCardsTopLineDoesNotShrink(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	dir := t.TempDir()
+	s.Panes[0].Dir = dir
+	for _, n := range []string{"old.png", "new.png"} {
+		if err := os.WriteFile(filepath.Join(dir, n), pngOf(30, 60), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	_, rows := term.Size()
+	var b strings.Builder
+	b.WriteString("top\r\nsaw old.png\r\n")
+	for i := range rows - 5 {
+		b.WriteString("line " + itoa(i) + "\r\n")
+	}
+	b.WriteString("saved new.png\r\n$ ")
+	term.Feed([]byte(b.String()))
+	tt.Frame()
+	tt.Frame()
+	for k, th := range a.thumbs {
+		n := "new.png"
+		if strings.HasSuffix(k, "old.png") {
+			n = "old.png"
+		}
+		th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, n), thumbBitmap(pngOf(30, 60), nil)
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "cards-top-line")
+	r, ok := tt.Find(locales.ImageOpenThumb("new.png"))
+	if !ok {
+		t.Fatal("no card for the newest image")
+	}
+	if r.H != cardOne {
+		t.Errorf("the newest card is %v tall, want %v", r.H, cardOne)
+	}
+	if _, ok := tt.Find(locales.ImageOpenThumb("old.png")); ok {
+		t.Error("a card for the line at the top")
+	}
+	if len(a.cards["a"]) != 1 {
+		t.Errorf("cards listed %+v", a.cards["a"])
+	}
+	term.Feed([]byte("\x1b[H\x1b[2J$ "))
+	tt.Frame()
+	tt.Frame()
+	if _, ok := a.cards["a"]; ok {
+		t.Error("cards kept with no path shown")
 	}
 }

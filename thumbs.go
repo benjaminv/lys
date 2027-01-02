@@ -36,7 +36,7 @@ type thumb struct {
 }
 
 const (
-	thumbPixels  = 800      // a thumbnail's longer side, in pixels: a card's, at 2x
+	thumbPixels  = 1600     // a thumbnail's longer side, in pixels: a card's, at 2x
 	thumbBytes   = 16 << 20 // the largest file of this machine read for one
 	thumbRemote  = 4 << 20  // of a host, whose reply shares its connection
 	thumbRecheck = 3 * time.Second
@@ -72,6 +72,7 @@ func (a *App) thumbFor(h *host, paneID, link string) *thumb {
 	}
 	cl := h.cl
 	if h.remote() && cl == nil {
+		th.checked = now // asked again when it connects
 		return th
 	}
 	th.busy = true
@@ -174,14 +175,14 @@ func thumbBitmap(data []byte, err error) *ui.Bitmap {
 		w, h = max(1, int(float64(w)*s)), max(1, int(float64(h)*s))
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	draw.BiLinear.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
 	return ui.NewBitmap(dst)
 }
 
 // pruneThumbs forgets the thumbnails no pane showed for a minute, once
 // there are many.
 func (a *App) pruneThumbs() {
-	if len(a.thumbs) < 64 {
+	if len(a.thumbs) < 32 {
 		return
 	}
 	for k, th := range a.thumbs {
@@ -225,7 +226,7 @@ func cardSize(aspect float32, n int, s, width float32) (w, h float32) {
 	if aspect <= 0 {
 		aspect = cardAspect
 	}
-	w = min(maxW, aspect*maxH)
+	w = min(maxW, max(aspect*maxH, 64*s))
 	h = min(max(w/aspect, min(cardMinH*s, maxW/2)), maxH)
 	return w, h
 }
@@ -239,7 +240,7 @@ func flowCards(sizes [][2]float32, width float32) ([]ui.Rect, float32) {
 	y := float32(imgPad)
 	for i := 0; i < len(sizes); {
 		j, x, rowH := i, float32(0), float32(0)
-		for j < len(sizes) && (j == i || x+sizes[j][0] <= width) {
+		for j < len(sizes) && (j == i || x+sizes[j][0] <= width+0.5) {
 			out[j] = ui.Rect{X: x, W: sizes[j][0], H: sizes[j][1]}
 			x += sizes[j][0] + imgGap
 			rowH = max(rowH, sizes[j][1])
@@ -258,6 +259,12 @@ func flowCards(sizes [][2]float32, width float32) ([]ui.Rect, float32) {
 // cut at the pane's top.
 func wholeRows(h, cellH float32) float32 {
 	return float32(math.Ceil(float64(h/cellH-0.001))) * cellH
+}
+
+// mayShow reports whether a picture's card shows, or may once read: not
+// while one found no image, nor one that could not be asked.
+func mayShow(th *thumb) bool {
+	return th == nil || th.bm != nil || !th.none && (th.busy || th.checked.IsZero())
 }
 
 // aspectOf is a thumbnail's width over its height, or 0.
@@ -415,6 +422,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	paths, g := term.ScreenPaths()
 	if len(paths) == 0 || g.CellH <= 0 {
 		term.SetGaps(nil)
+		delete(a.cards, p.ID)
 		return
 	}
 	a.bindMarks(p.ID, paths)
@@ -422,6 +430,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	// shows its panes on the alternate screen too, does.
 	if g.AltScreen && p.Tmux == "" {
 		term.SetGaps(nil)
+		delete(a.cards, p.ID)
 		return
 	}
 	h := a.hostOf(p.ID)
@@ -508,12 +517,12 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			var sizes [][2]float32
 			n := 0
 			for _, im := range imgs {
-				if th := a.thumbs[thumbKey(h, dir, im.link)]; th == nil || !th.none {
+				if mayShow(a.thumbs[thumbKey(h, dir, im.link)]) {
 					n++
 				}
 			}
 			for _, im := range imgs {
-				if th := a.thumbs[thumbKey(h, dir, im.link)]; th == nil || !th.none {
+				if th := a.thumbs[thumbKey(h, dir, im.link)]; mayShow(th) {
 					w, ht := cardSize(aspectOf(th), n, sc, float32(g.Cols)*g.CellW)
 					sizes = append(sizes, [2]float32{w, ht})
 				}
@@ -544,16 +553,10 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return gaps, rooms, cut
 	}
-	sc := cardScales[len(cardScales)-1]
-	for _, k := range cardScales {
-		if _, _, cut := plan(k, false); cut < 0 {
-			sc = k
-			break
-		}
-	}
-	gaps, rooms, cut := plan(sc, true)
-	// A placeholder whose line got no room goes to a later line that did.
-	if cut >= 0 {
+	// At the least scale, the lines that get room: a placeholder whose
+	// line gets none goes to a later line that does.
+	least := cardScales[len(cardScales)-1]
+	if _, _, cut := plan(least, false); cut >= 0 {
 		moved := false
 		for m, ls := range occurs {
 			if at[m] <= cut {
@@ -567,9 +570,27 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		if moved {
 			lines = linesOf()
-			gaps, rooms, _ = plan(sc, true)
 		}
 	}
+	// The largest scale giving room to the same lines: a line that fits at
+	// none, as one at the pane's top, does not shrink the others.
+	_, want, _ := plan(least, false)
+	sc := least
+	for _, k := range cardScales {
+		_, got, _ := plan(k, false)
+		all := true
+		for end := range want {
+			if _, ok := got[end]; !ok {
+				all = false
+				break
+			}
+		}
+		if all {
+			sc = k
+			break
+		}
+	}
+	gaps, rooms, _ := plan(sc, true)
 	slices.Reverse(gaps)
 	term.SetGapsAbove(gaps, g.Footer)
 	g.Gaps = gaps
@@ -601,12 +622,12 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			if sp.EndRow != sp.Row {
 				line("-line2", sp.EndRow, sp.EndCol0, sp.EndCol1)
 			}
-			path, name := th.path, pathBase(th.path)
+			path, name, idx := th.path, pathBase(th.path), len(shownPaths)
 			shownPaths = append(shownPaths, cardRef{path: path, bm: th.bm})
 			b := ui.ButtonBase(c.Key(key)).Absolute().Left(rc.X).Top(rc.Y).Size(rc.W, rc.H).
 				Radius(8).Border(1, pal.divider).Background(pal.chip).Clip().Label(locales.ImageOpenThumb(name)).Tooltip(name)
 			if b.Clicked() {
-				a.defer_(func() { a.openLightbox(sid, pid, path) })
+				a.defer_(func() { a.openLightbox(sid, pid, path, idx) })
 			}
 			if b.Hovered() && c.Modifiers()&ui.Cmd != 0 {
 				a.imagePeek(pid, path, rc, termBox)

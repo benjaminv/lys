@@ -201,19 +201,22 @@ type lightbox struct {
 	items     []cardRef
 	fvs       []*fileView // read as shown, the one shown and those beside it kept
 	at        int
+	moved     bool // the strip scrolls to the one shown
 	open      bool
 }
 
 // openLightbox shows a file of a pane's host large over the window, among
-// the cards the pane shows.
-func (a *App) openLightbox(sid, pid, path string) {
+// the cards the pane shows, as its card at (when it is that file).
+func (a *App) openLightbox(sid, pid, path string, at int) {
 	a.closePeek()
 	items := slices.Clone(a.cards[pid])
-	at := slices.IndexFunc(items, func(r cardRef) bool { return r.path == path })
+	if at < 0 || at >= len(items) || items[at].path != path {
+		at = slices.IndexFunc(items, func(r cardRef) bool { return r.path == path })
+	}
 	if at < 0 {
 		items, at = []cardRef{{path: path}}, 0
 	}
-	a.lightbox = &lightbox{sid: sid, pane: pid, items: items, fvs: make([]*fileView, len(items)), at: at, open: true}
+	a.lightbox = &lightbox{sid: sid, pane: pid, items: items, fvs: make([]*fileView, len(items)), at: at, moved: true, open: true}
 }
 
 // shown is the file the lightbox shows.
@@ -231,7 +234,7 @@ func (lb *lightbox) show(i int) {
 	if i < 0 || i >= len(lb.items) {
 		return
 	}
-	lb.at = i
+	lb.at, lb.moved = i, true
 	for j := range lb.fvs {
 		if j < i-1 || j > i+1 {
 			lb.fvs[j] = nil
