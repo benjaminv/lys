@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -38,7 +41,7 @@ type thumb struct {
 const (
 	thumbPixels  = 1600     // a thumbnail's longer side, in pixels: a card's, at 2x
 	thumbBytes   = 16 << 20 // the largest file of this machine read for one
-	thumbRemote  = 4 << 20  // of a host, whose reply shares its connection
+	thumbRemote  = 16 << 20 // of a host, whose reply shares its connection
 	thumbRecheck = 3 * time.Second
 	thumbLoads   = 3        // files read for thumbnails at once
 	maxPixels    = 64 << 20 // the most pixels an image decodes with
@@ -261,10 +264,10 @@ func wholeRows(h, cellH float32) float32 {
 	return float32(math.Ceil(float64(h/cellH-0.001))) * cellH
 }
 
-// mayShow reports whether a picture's card shows, or may once read: not
-// while one found no image, nor one that could not be asked.
+// mayShow reports whether a picture's card shows: once read, so that rows
+// move once, by its own shape, and never for a path that is no image.
 func mayShow(th *thumb) bool {
-	return th == nil || th.bm != nil || !th.none && (th.busy || th.checked.IsZero())
+	return th != nil && th.bm != nil
 }
 
 // aspectOf is a thumbnail's width over its height, or 0.
@@ -409,7 +412,69 @@ func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 		a.marks[id][m] = pi.paths[i]
 	}
 	delete(a.pasted, id)
+	a.saveMarks(id)
 }
+
+// marksPath keeps the images of placeholders between runs, so that those
+// shown still show their cards after the app starts again.
+func marksPath() string { return filepath.Join(proto.Dir(), "image-marks.json") }
+
+// savedMarks are a pane's placeholders' images, as saved, and when.
+type savedMarks struct {
+	At    time.Time         `json:"at"`
+	Marks map[string]string `json:"marks"`
+}
+
+// marksKept is how long a pane's saved placeholders are kept.
+const marksKept = 30 * 24 * time.Hour
+
+// loadMarks reads the placeholders' images saved.
+func (a *App) loadMarks() {
+	b, err := os.ReadFile(marksPath())
+	if err != nil {
+		return
+	}
+	var saved map[string]savedMarks
+	if json.Unmarshal(b, &saved) != nil {
+		return
+	}
+	a.marks, a.marksAt = map[string]map[string]string{}, map[string]time.Time{}
+	for id, sm := range saved {
+		if time.Since(sm.At) < marksKept && len(sm.Marks) > 0 {
+			a.marks[id], a.marksAt[id] = sm.Marks, sm.At
+		}
+	}
+}
+
+// saveMarks writes the placeholders' images, a pane's as of now; one
+// that fails is forgotten at the next start.
+func (a *App) saveMarks(id string) {
+	if a.marksAt == nil {
+		a.marksAt = map[string]time.Time{}
+	}
+	a.marksAt[id] = time.Now()
+	saved := map[string]savedMarks{}
+	for pid, ms := range a.marks {
+		if at := a.marksAt[pid]; len(ms) > 0 && time.Since(at) < marksKept {
+			saved[pid] = savedMarks{At: at, Marks: maps.Clone(ms)}
+		}
+	}
+	go func() {
+		b, err := json.Marshal(saved)
+		if err != nil || os.MkdirAll(proto.Dir(), 0o700) != nil {
+			return
+		}
+		marksMu.Lock()
+		defer marksMu.Unlock()
+		tmp := marksPath() + ".tmp"
+		if os.WriteFile(tmp, b, 0o600) == nil {
+			os.Rename(tmp, marksPath())
+		}
+	}()
+}
+
+// marksMu keeps writes of the saved placeholders in turn.
+var marksMu sync.Mutex
 
 // imageThumbs marks the paths of images a pane's terminal shows, and the
 // placeholders of images pasted into an agent there, and shows their
@@ -428,12 +493,13 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	a.bindMarks(p.ID, paths)
 	// A program laying out its own screen gets no cards; tmux, which
 	// shows its panes on the alternate screen too, does.
-	if g.AltScreen && p.Tmux == "" {
+	h := a.hostOf(p.ID)
+	// Nor a tmux window split into panes: a room spans them all.
+	if g.AltScreen && p.Tmux == "" || h.tmuxSplit(p) {
 		term.SetGaps(nil)
 		delete(a.cards, p.ID)
 		return
 	}
-	h := a.hostOf(p.ID)
 	sid, pid, dir := s.ID, p.ID, a.workDir(p.ID)
 	// tmux keeps its status line at the bottom.
 	if p.Tmux != "" {
@@ -449,6 +515,13 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			return x.Row - y.Row
 		}
 		return x.Col0 - y.Col0
+	})
+	// Claude Code labels a link under the mouse with its text, in the row
+	// above: that is no path of its own.
+	paths = slices.DeleteFunc(slices.Clone(paths), func(sp terminal.ScreenPath) bool {
+		return !sp.Mark && slices.ContainsFunc(paths, func(o terminal.ScreenPath) bool {
+			return o.Row == sp.EndRow+1 && o.Path == sp.Path && !o.Mark && o.Col0 >= sp.Col0-1 && o.Col0 <= sp.Col0+1
+		})
 	})
 	all := map[int][]image{}
 	var ends []int
@@ -501,15 +574,22 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	// the top go freely.
 	budget := float32(len(g.Ends))*g.CellH/2 + float32(blankTop)*g.CellH
 	type room struct {
-		n     int // pictures on the line that are images, or may be
+		n     int // pictures on the line read
 		shown []image
+	}
+	// The pictures of the lowest lines that may get room are read, so that
+	// a card shows once read, in its own shape; a long listing reads only
+	// what fits.
+	_, least := cardSize(0, 1, cardScales[len(cardScales)-1], float32(g.Cols)*g.CellW)
+	for i, n := len(ends)-1, int(budget/wholeRows(least+2*imgPad, g.CellH))+1; i >= 0 && n > 0; i, n = i-1, n-1 {
+		for _, im := range all[ends[i]] {
+			a.thumbFor(h, pid, im.link)
+		}
 	}
 	// plan gives rooms from the lowest line up, at scale sc, while the
 	// line's first row stays in the pane and the rows moved out of it fit
-	// the budget: cut is the line that did not fit, or -1. Loading reads
-	// the images of the lines given room; a line whose images are still
-	// read keeps its room, so that the cards do not jump as they come.
-	plan := func(sc float32, load bool) (gaps []terminal.Gap, rooms map[int]room, cut int) {
+	// the budget: cut is the line that did not fit, or -1.
+	plan := func(sc float32) (gaps []terminal.Gap, rooms map[int]room, cut int) {
 		rooms, cut = map[int]room{}, -1
 		g.Gaps = nil
 		for i := len(ends) - 1; i >= 0; i-- {
@@ -541,12 +621,8 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			gaps = g.Gaps
 			r := room{n: n}
 			for _, im := range imgs {
-				if load {
-					im.th = a.thumbFor(h, pid, im.link)
-				} else {
-					im.th = a.thumbs[thumbKey(h, dir, im.link)]
-				}
-				if im.th != nil && im.th.bm != nil && im.th.path != "" {
+				im.th = a.thumbs[thumbKey(h, dir, im.link)]
+				if mayShow(im.th) && im.th.path != "" {
 					r.shown = append(r.shown, im)
 				}
 			}
@@ -554,44 +630,54 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return gaps, rooms, cut
 	}
-	// At the least scale, the lines that get room: a file whose line gets
-	// none goes to a later line that does.
-	least := cardScales[len(cardScales)-1]
-	if _, _, cut := plan(least, false); cut >= 0 {
-		moved := false
-		for m, ls := range occurs {
-			if at[m] <= cut {
-				for _, l := range ls {
-					if l > cut {
-						at[m], moved = l, true
-						break
+	// layout gives rooms at scale sc: a file whose line gets none goes to
+	// a later line that does.
+	first := maps.Clone(at)
+	layout := func(sc float32) ([]terminal.Gap, map[int]room) {
+		at = maps.Clone(first)
+		lines = linesOf()
+		if _, _, cut := plan(sc); cut >= 0 {
+			moved := false
+			for m, ls := range occurs {
+				if at[m] <= cut {
+					for _, l := range ls {
+						if l > cut {
+							at[m], moved = l, true
+							break
+						}
 					}
 				}
 			}
-		}
-		if moved {
-			lines = linesOf()
-		}
-	}
-	// The largest scale giving room to the same lines: a line that fits at
-	// none, as one at the pane's top, does not shrink the others.
-	_, want, _ := plan(least, false)
-	sc := least
-	for _, k := range cardScales {
-		_, got, _ := plan(k, false)
-		all := true
-		for end := range want {
-			if _, ok := got[end]; !ok {
-				all = false
-				break
+			if moved {
+				lines = linesOf()
 			}
 		}
-		if all {
-			sc = k
-			break
-		}
+		gaps, rooms, _ := plan(sc)
+		return gaps, rooms
 	}
-	gaps, rooms, _ := plan(sc, true)
+	// Cards stay large: every line that may get room at the largest scale
+	// down to three quarters that gives it; else the newest two, else the
+	// newest; smaller only for a pane too short for one.
+	fits := map[float32]int{}
+	for _, k := range cardScales {
+		_, got := layout(k)
+		fits[k] = len(got)
+	}
+	most := fits[cardScales[len(cardScales)-1]]
+	sc := cardScales[len(cardScales)-1]
+	pick := func(ok func(k float32) bool) bool {
+		for _, k := range cardScales {
+			if ok(k) {
+				sc = k
+				return true
+			}
+		}
+		return false
+	}
+	_ = pick(func(k float32) bool { return k >= 0.75 && fits[k] >= most }) ||
+		pick(func(k float32) bool { return k >= 0.75 && fits[k] >= min(2, most) }) ||
+		pick(func(k float32) bool { return fits[k] >= 1 })
+	gaps, rooms := layout(sc)
 	slices.Reverse(gaps)
 	term.SetGapsAbove(gaps, g.Footer)
 	g.Gaps = gaps
@@ -613,7 +699,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		for i, im := range r.shown {
 			sp, th := im.sp, im.th
 			rc := ui.Rect{X: box.X + rects[i].X, Y: box.Y + dy + rects[i].Y, W: rects[i].W, H: rects[i].H}
-			key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0) + "-" + itoa(sp.EndRow)
+			key := "thumb-" + im.link
 			line := func(k string, row, col0, col1 int) {
 				at := g.Cells(row, col0, col1)
 				ui.Box(c.Key(key+k)).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().

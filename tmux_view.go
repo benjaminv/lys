@@ -1008,3 +1008,17 @@ func tmuxAddrChip(c *ui.Context, pal *palette, addr string) {
 		ui.Text(c, "tmux "+addr).FontSize(11).FontWeight(500).TextColor(pal.accent).SingleLine().Ellipsis("…").MinWidth(0)
 	})
 }
+
+// tmuxSplit reports whether the tmux window a pane shows is split into
+// panes.
+func (h *host) tmuxSplit(p *proto.Pane) bool {
+	if h == nil || p == nil || p.Tmux == "" {
+		return false
+	}
+	for _, w := range h.tmux {
+		if w.Pane == p.Tmux || w.Window == p.Tmux || w.Session+":"+itoa(w.Index) == p.Tmux {
+			return w.Panes > 1
+		}
+	}
+	return false
+}

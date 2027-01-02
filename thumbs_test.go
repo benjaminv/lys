@@ -273,8 +273,10 @@ func TestBindMarks(t *testing.T) {
 		t.Errorf("queued %v, want x.png then y.png", got)
 	}
 	a.dropTerm("a")
-	if a.pasted["a"] != nil || a.marks["a"] != nil {
-		t.Error("a dropped pane keeps its pastes and placeholders")
+	a.marks = map[string]map[string]string{"a": {"[Image #1]": "/p/x.png"}}
+	a.dropTerm("a")
+	if a.pasted["a"] != nil || a.marks["a"] == nil {
+		t.Error("a dropped pane keeps its pastes, or forgets its placeholders, which show again as it attaches")
 	}
 }
 
@@ -394,7 +396,7 @@ func TestCardsFullScreenFlows(t *testing.T) {
 	defer term.Close()
 	a.terms["a"] = &termEntry{term: term}
 	a.marks = map[string]map[string]string{"a": {"[Image #1]": one, "[Image #2]": two}}
-	tt := ui.NewTester(a.view, 1100, 640)
+	tt := ui.NewTester(a.view, 1100, 1400)
 	tt.Frame()
 	cols, rows := term.Size()
 	wrap := "  see [Image #1] " + strings.Repeat("word ", (cols-20)/5)
@@ -526,7 +528,7 @@ func TestFourPastesBind(t *testing.T) {
 	}
 	defer term.Close()
 	a.terms["a"] = &termEntry{term: term}
-	tt := ui.NewTester(a.view, 1100, 900)
+	tt := ui.NewTester(a.view, 1100, 1400)
 	tt.Frame()
 	cols, rows := term.Size()
 	rule := strings.Repeat("─", cols)
@@ -633,7 +635,7 @@ func TestMarksCardOncePerImage(t *testing.T) {
 	defer term.Close()
 	a.terms["a"] = &termEntry{term: term}
 	a.marks = map[string]map[string]string{"a": {"[Image #1]": one, "[Image #2]": two}}
-	tt := ui.NewTester(a.view, 1100, 900)
+	tt := ui.NewTester(a.view, 1100, 1400)
 	tt.Frame()
 	_, rows := term.Size()
 	var b strings.Builder
@@ -891,6 +893,15 @@ func TestCmdHoverWithCards(t *testing.T) {
 	if a.peek.path != shotPath {
 		t.Errorf("Command over the card previews %q", a.peek.path)
 	}
+	// Over the room's blank beside the card, no path shows, nor previews.
+	tt.HoldModifiers(0)
+	tt.Move(c1.X+c1.W+40, c1.Y+c1.H/2)
+	tt.Frame()
+	tt.HoldModifiers(ui.Cmd)
+	tt.Frame()
+	if link, _, _ := term.HoveredLink(); link != "" || a.peek.path != "" {
+		t.Errorf("Command over a card's room hovers %q, previews %q", link, a.peek.path)
+	}
 	tt.HoldModifiers(0)
 	tt.Frame()
 	tt.ClickAt(c1.X+c1.W/2, c1.Y+c1.H/2)
@@ -937,5 +948,133 @@ func TestCardOncePerFile(t *testing.T) {
 	}
 	if n := len(a.cards["a"]); n != 1 {
 		t.Errorf("%d cards", n)
+	}
+}
+
+// cardsTerm is a pane's terminal in a tester h tall, its screen fed with
+// text once shown, and every image read as a 60 by 30 picture.
+func cardsTerm(t *testing.T, a *App, h int, text string) (*ui.Tester, *terminal.Terminal) {
+	t.Helper()
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close() })
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, h)
+	tt.Frame()
+	term.Feed([]byte(text))
+	tt.Frame()
+	tt.Frame()
+	readAll(a)
+	tt.Frame()
+	tt.Frame()
+	return tt, term
+}
+
+// readAll lands every thumbnail asked for as a 60 by 30 picture of the file.
+func readAll(a *App) {
+	for k, th := range a.thumbs {
+		_, link, _ := strings.Cut(k[strings.Index(k, "\x00")+1:], "\x00")
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), link
+	}
+}
+
+// Claude Code labels the link under the mouse with its text in the row
+// above: the label is no path of its own, and the card stays.
+func TestCardsIgnoreHoverLabel(t *testing.T) {
+	a := testApp(t)
+	tt, term := cardsTerm(t, a, 1000, "\x1b[?25lsaved it\r\n\r\n  > [image] /p/real.png (211.7KB)\r\n\r\ndone")
+	_, g0 := term.ScreenPaths()
+	if len(g0.Gaps) != 1 || g0.Gaps[0].Row != 2 {
+		t.Fatalf("rooms %+v, want under row 2", g0.Gaps)
+	}
+	// The label: from the path's column, a cell of padding each side.
+	term.Feed([]byte("\x1b[2;12H\x1b[7m /p/real.png \x1b[0m"))
+	tt.Frame()
+	tt.Frame()
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 2 || g.Gaps[0].Height != g0.Gaps[0].Height {
+		t.Errorf("with the label, rooms %+v, want %+v", g.Gaps, g0.Gaps)
+	}
+}
+
+// A path that names no image gets no room: rows never move for it.
+func TestCardsNoRoomUntilRead(t *testing.T) {
+	a := testApp(t)
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	term.Feed([]byte("see missing.png here\r\n"))
+	for range 3 {
+		tt.Frame()
+		if _, g := term.ScreenPaths(); len(g.Gaps) != 0 {
+			t.Fatalf("room %+v before the image is read", g.Gaps)
+		}
+	}
+	for _, th := range a.thumbs {
+		th.busy, th.checked, th.none = false, time.Now(), true
+	}
+	tt.Frame()
+	if _, g := term.ScreenPaths(); len(g.Gaps) != 0 {
+		t.Errorf("room %+v for no image", g.Gaps)
+	}
+}
+
+// In a short pane the newest line's card stays at least three quarters
+// of its size, older lines going without, rather than all going small.
+func TestCardsStayLargeInShortPane(t *testing.T) {
+	a := testApp(t)
+	_, term := cardsTerm(t, a, 640, "\x1b[?25lone /p/a.png\r\n\r\ntwo /p/b.png\r\n\r\nthree /p/c.png\r\n\r\ndone")
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) == 0 {
+		t.Fatal("no room")
+	}
+	last := g.Gaps[len(g.Gaps)-1]
+	w := float32(g.Cols) * g.CellW
+	_, want := cardSize(2, 1, 0.75, w)
+	if last.Path != "/p/c.png" || last.Height < want {
+		t.Errorf("newest room %+v, want /p/c.png at least %v tall", last, want)
+	}
+}
+
+// A tmux window split into panes gets no cards: a room spans them all.
+func TestCardsNoneInSplitTmux(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	s.Panes[0].Tmux = "%7"
+	h := a.hostOf(s.Panes[0].ID)
+	h.tmux = []proto.TmuxWindow{{Session: "board", Index: 3, Pane: "%7", Panes: 2}}
+	_, term := cardsTerm(t, a, 900, "see /p/a.png\r\n")
+	if _, g := term.ScreenPaths(); len(g.Gaps) != 0 {
+		t.Errorf("rooms %+v in a split tmux window", g.Gaps)
+	}
+	h.tmux[0].Panes = 1
+	if a.hostOf(s.Panes[0].ID).tmuxSplit(&s.Panes[0]) {
+		t.Error("tmuxSplit wrong for one pane")
+	}
+}
+
+// The placeholders' images are saved, and show again after a start.
+func TestMarksSaved(t *testing.T) {
+	a := testApp(t)
+	a.marks = map[string]map[string]string{"a": {"[Image #3]": "/p/x.png"}}
+	a.saveMarks("a")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(marksPath()); err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	b := &App{}
+	b.loadMarks()
+	if got := b.marks["a"]["[Image #3]"]; got != "/p/x.png" {
+		t.Errorf("loaded %q, want /p/x.png", got)
 	}
 }

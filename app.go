@@ -210,6 +210,7 @@ type App struct {
 	thumbs       map[string]*thumb            // of images paths printed in panes name
 	pasted       map[string]*pastedImages     // by pane, awaiting an agent's placeholders
 	marks        map[string]map[string]string // the images of placeholders, by pane
+	marksAt      map[string]time.Time         // when a pane's were bound, as saved
 	lightbox     *lightbox                    // an image shown large over the window
 	cards        map[string][]cardRef         // the cards each pane shows, in order
 	// from is the host whose program asked for the action being run (kero
@@ -239,6 +240,7 @@ func newApp() *App {
 	a := &App{terms: map[string]*termEntry{}, webs: map[string]*webEntry{}, statuses: map[string]proto.Status{}, active: true, focused: true,
 		refs: map[string]*ui.Handle{}, focus: map[string]string{}, arrived: map[string]bool{}}
 	a.loadPrefs()
+	a.loadMarks()
 	a.loadBackup()
 	a.set = settings.Load()
 	a.ss.problems = settings.Problems()
@@ -718,7 +720,6 @@ func (a *App) dropTerm(id string) {
 		delete(a.terms, id)
 	}
 	delete(a.pasted, id)
-	delete(a.marks, id)
 	delete(a.cards, id)
 	if a.find.pane == id {
 		a.find.pane = ""
