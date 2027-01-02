@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.13
+
+- Image thumbnails now show as same-size cards in the blank row under
+  the line that names the image, side by side when a line names
+  several, and never cover text. A path that wraps onto the next rows
+  gets one too.
+- Click a thumbnail to see the image large over the window, with zoom
+  and drag. Open in Viewer opens it beside your panes; Esc closes it.
+- An image pasted into Claude Code, which shows "[Image #N]" for it,
+  gets its thumbnail there.
+- An image larger than the viewer drags around.
+
 ## 2.0.12
 
 - Images open in the viewer: click a PNG, JPEG, GIF, WebP or BMP in
