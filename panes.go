@@ -802,6 +802,10 @@ func (a *App) paneTerminal(c *ui.Context, pal *palette, s *proto.Session, p *pro
 			termAccess(terminal.View(c.Key("term"), e.term).Fill().Bind(ref), e.term, ref.Focused(c))
 			a.imageThumbs(c, pal, s, p, e.term, ref.Bounds(c))
 			if link, isPath, at := e.term.HoveredLink(); isPath {
+				// A pasted image's placeholder previews the image.
+				if path := a.marks[p.ID][link]; path != "" {
+					link = path
+				}
 				a.imagePeek(p.ID, link, at, ref.Bounds(c))
 			} else if path, ok := filePeekPath(link, a.hostOf(p.ID).windows()); ok {
 				a.imagePeek(p.ID, path, at, ref.Bounds(c))

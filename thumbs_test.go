@@ -818,3 +818,124 @@ func TestCardsTopLineDoesNotShrink(t *testing.T) {
 		t.Error("cards kept with no path shown")
 	}
 }
+
+// Command over a path with its card under it, in a tmux pane whose program
+// takes every mouse move, as Claude Code does: the path previews, as does
+// a pasted image's placeholder.
+func TestCmdHoverWithCards(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	s.Panes[0].Tmux = "board:3"
+	dir := t.TempDir()
+	s.Panes[0].Dir = dir
+	shotPath, pasted := filepath.Join(dir, "shot.png"), filepath.Join(dir, "paste-1.png")
+	for _, p := range []string{shotPath, pasted} {
+		if err := os.WriteFile(p, pngOf(60, 30), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	a.marks = map[string]map[string]string{"a": {"[Image #5]": pasted}}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	_, rows := term.Size()
+	term.Feed([]byte("\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l\x1b[?1003h\x1b[?1006h" + "saved shot.png\r\n\r\n> see [Image #5]\r\n\r\ndone" +
+		"\x1b[" + itoa(rows) + ";1HBOARD 1:cto"))
+	tt.Frame()
+	tt.Frame()
+	for k, th := range a.thumbs {
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), shotPath
+		if strings.HasSuffix(k, "paste-1.png") {
+			th.path = pasted
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 2 {
+		t.Fatalf("gaps %+v", g.Gaps)
+	}
+	tb, _ := tt.Find("Terminal")
+	hover := func(row, col int) {
+		r := g.Cells(row, col, col+1)
+		tt.HoldModifiers(0)
+		tt.Move(tb.X+r.X+r.W/2, tb.Y+r.Y+r.H/2)
+		tt.HoldModifiers(ui.Cmd)
+		tt.Frame()
+	}
+	hover(0, 8)
+	if link, isPath, _ := term.HoveredLink(); link != "shot.png" || !isPath {
+		t.Errorf("Command over the path hovers %q, %v", link, isPath)
+	}
+	if a.peek.path != shotPath {
+		t.Errorf("Command over the path previews %q, want %q", a.peek.path, shotPath)
+	}
+	hover(2, 9)
+	if a.peek.path != pasted {
+		t.Errorf("Command over the placeholder previews %q, want %q", a.peek.path, pasted)
+	}
+	// Over the card, Command previews it and a click opens it large.
+	c1, ok := tt.Find(locales.ImageOpenThumb("shot.png"))
+	if !ok {
+		t.Fatal("no card")
+	}
+	tt.HoldModifiers(0)
+	tt.Move(c1.X+c1.W/2, c1.Y+c1.H/2)
+	tt.HoldModifiers(ui.Cmd)
+	tt.Frame()
+	if a.peek.path != shotPath {
+		t.Errorf("Command over the card previews %q", a.peek.path)
+	}
+	tt.HoldModifiers(0)
+	tt.Frame()
+	tt.ClickAt(c1.X+c1.W/2, c1.Y+c1.H/2)
+	tt.Frame()
+	tt.Frame()
+	if a.lightbox == nil {
+		t.Error("a click on the card did not open it")
+	}
+}
+
+// A file whose path shows on two lines, as a message naming it and the
+// line Claude Code prints for it, gets one card, under the first.
+func TestCardOncePerFile(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	a.st.Sessions[0].Panes[0].Dir = dir
+	if err := os.Mkdir(filepath.Join(dir, "shots"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "shots", "real.png")
+	if err := os.WriteFile(p, pngOf(60, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	term.Feed([]byte("* Your screen: shots/real.png\r\n\r\n  > [image] shots/real.png (211.7KB)\r\n\r\ndone\r\n"))
+	tt.Frame()
+	tt.Frame()
+	for _, th := range a.thumbs {
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), p
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "card-once-per-file")
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 0 {
+		t.Errorf("rooms under %+v, want row 0 only", g.Gaps)
+	}
+	if n := len(a.cards["a"]); n != 1 {
+		t.Errorf("%d cards", n)
+	}
+}

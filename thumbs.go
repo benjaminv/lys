@@ -413,8 +413,8 @@ func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
 
 // imageThumbs marks the paths of images a pane's terminal shows, and the
 // placeholders of images pasted into an agent there, and shows their
-// cards in a room the terminal makes under each line: each placeholder
-// once, at its first line, the lowest lines first, moving at most half the
+// cards in a room the terminal makes under each line: each file once, at
+// its first line, the lowest lines first, moving at most half the
 // pane out of view. A click shows the image large over the window, with
 // the pane's other cards a step away, and Command over a card shows it
 // larger, as over a path.
@@ -452,7 +452,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	})
 	all := map[int][]image{}
 	var ends []int
-	occurs := map[string][]int{} // the lines each placeholder shows on
+	occurs := map[string][]int{} // the lines each file shows on
 	for _, sp := range paths {
 		link := sp.Path
 		if sp.Mark {
@@ -468,13 +468,14 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 			ends = append(ends, end)
 		}
 		all[end] = append(all[end], image{sp: sp, link: link})
-		if sp.Mark && !slices.Contains(occurs[sp.Path], end) {
-			occurs[sp.Path] = append(occurs[sp.Path], end)
+		if !slices.Contains(occurs[link], end) {
+			occurs[link] = append(occurs[link], end)
 		}
 	}
 	slices.Sort(ends)
-	// Claude Code repeats a placeholder under the message: it gets one
-	// card, on the line at (assigned to).
+	// A file shows once, as Claude Code repeats a placeholder under the
+	// message, or prints a path again: one card, on the line at (assigned
+	// to).
 	at := map[string]int{}
 	for m, ls := range occurs {
 		at[m] = slices.Min(ls)
@@ -483,7 +484,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		out := map[int][]image{}
 		for end, imgs := range all {
 			for _, im := range imgs {
-				if im.sp.Mark && (at[im.sp.Path] != end || slices.ContainsFunc(out[end], func(o image) bool { return o.sp.Mark && o.sp.Path == im.sp.Path })) {
+				if at[im.link] != end || slices.ContainsFunc(out[end], func(o image) bool { return o.link == im.link }) {
 					continue
 				}
 				out[end] = append(out[end], im)
@@ -553,8 +554,8 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		}
 		return gaps, rooms, cut
 	}
-	// At the least scale, the lines that get room: a placeholder whose
-	// line gets none goes to a later line that does.
+	// At the least scale, the lines that get room: a file whose line gets
+	// none goes to a later line that does.
 	least := cardScales[len(cardScales)-1]
 	if _, _, cut := plan(least, false); cut >= 0 {
 		moved := false
