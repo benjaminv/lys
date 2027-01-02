@@ -143,6 +143,7 @@ func (a *App) uploadPaste(id string, files []string, image pasteUpload) {
 		}
 		a.update(func() {
 			if e := a.terms[id]; e != nil && e.term != nil {
+				a.notePaste(id, paths)
 				e.term.Paste(strings.Join(quoted, " "))
 			}
 		})
@@ -271,6 +272,7 @@ func (a *App) pasteImage(id string, d transfer.Data) bool {
 		for i, f := range files {
 			quoted[i] = quotePath(runtime.GOOS, a.paneShell(id), f)
 		}
+		a.notePaste(id, files)
 		t.Paste(strings.Join(quoted, " "))
 		return true
 	}
@@ -295,6 +297,7 @@ func (a *App) pasteImage(id string, d transfer.Data) bool {
 		a.toast(pasteImageError(err, pasteDir()))
 		return true
 	}
+	a.notePaste(id, []string{path})
 	t.Paste(quotePath(runtime.GOOS, a.paneShell(id), path))
 	return true
 }
@@ -444,6 +447,7 @@ func (a *App) insertPath(sid, id string, d fileDrag) {
 	if h := a.hostOf(id); h.remote() {
 		q = pastedPath(h.windows(), d.path)
 	}
+	a.notePaste(id, []string{d.path})
 	e.term.Paste(q)
 	if s := a.session(sid); s != nil {
 		a.setFocus(s, id)

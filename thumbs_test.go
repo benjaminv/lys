@@ -62,14 +62,14 @@ func TestImageThumbnailInPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	term.Feed([]byte("saved shot.png\r\ntight.png:and more text\r\nmain.go\r\n"))
+	term.Feed([]byte("saved shot.png and tight.png\r\n\r\nnext\r\nbusy.png\r\nright under\r\n"))
 	a.terms["a"] = &termEntry{term: term}
 	tt := ui.NewTester(a.view, 1100, 640)
 	tt.Frame()
 	tt.Frame()
-	// tight.png has no room for one: it is not even read.
-	if len(a.thumbs) != 1 {
-		t.Fatalf("thumbnails asked for %d paths, want shot.png's: %v", len(a.thumbs), a.thumbs)
+	// busy.png has text right under it: it is not even read.
+	if len(a.thumbs) != 2 {
+		t.Fatalf("thumbnails asked for %d paths, want shot.png's and tight.png's: %v", len(a.thumbs), a.thumbs)
 	}
 	// What the goroutines find lands, as the window's update brings it.
 	for k, th := range a.thumbs {
@@ -82,11 +82,13 @@ func TestImageThumbnailInPane(t *testing.T) {
 	}
 	tt.Frame()
 	shot(t, tt, "thumbs")
-	if _, ok := tt.Find(locales.ImageOpenThumb("shot.png")); !ok {
-		t.Fatalf("no thumbnail after shot.png")
+	a1, ok1 := tt.Find(locales.ImageOpenThumb("shot.png"))
+	a2, ok2 := tt.Find(locales.ImageOpenThumb("tight.png"))
+	if !ok1 || !ok2 {
+		t.Fatalf("thumbnails shown: shot.png %v, tight.png %v", ok1, ok2)
 	}
-	if _, ok := tt.Find(locales.ImageOpenThumb("tight.png")); ok {
-		t.Errorf("a thumbnail covers the text after tight.png")
+	if a1.Y != a2.Y || a2.X <= a1.X+a1.W-1 {
+		t.Errorf("the two are not side by side in one row: %+v, %+v", a1, a2)
 	}
 	if err := tt.Click(locales.ImageOpenThumb("shot.png")); err != nil {
 		t.Fatal(err)
@@ -94,47 +96,95 @@ func TestImageThumbnailInPane(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "thumbs-opened")
+	if a.lightbox == nil || a.lightbox.fv.path != filepath.Join(dir, "shot.png") || a.lightbox.fv.pane != "a" {
+		t.Fatalf("the click showed %+v", a.lightbox)
+	}
+	// Its picture lands, as loadFile's update brings it; Open in Viewer
+	// opens it in the viewer, and closes it.
+	a.lightbox.fv.img, a.lightbox.fv.fetched = testPicture(t, 80, 40), time.Now()
+	tt.Frame()
+	shot(t, tt, "lightbox")
+	if _, ok := tt.Find(locales.ImageFit()); !ok {
+		if _, ok := tt.Find(locales.ImageActualSize()); !ok {
+			t.Fatal("no zoom buttons in the large view")
+		}
+	}
+	if err := tt.Click(locales.ImageOpenInViewer()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
 	v := a.viewOf(s)
-	if v == nil || v.kind != sideFiles || v.file == nil || v.file.path != filepath.Join(dir, "shot.png") {
-		t.Fatalf("the click opened %+v", v)
+	if a.lightbox != nil || v == nil || v.kind != sideFiles || v.file == nil || v.file.path != filepath.Join(dir, "shot.png") {
+		t.Fatalf("Open in Viewer: lightbox %+v, viewer %+v", a.lightbox, v)
 	}
 }
 
-// A thumbnail takes the rows under its path only while they are blank
-// from the path's last cell on (it starts half a cell after the path);
-// none shows with under three blank cells after the path, or on the row
-// the cursor is on past the path, and rows under it stop at the cursor's.
-func TestThumbRoom(t *testing.T) {
-	g := terminal.ScreenGrid{CellW: 8, CellH: 16, Ends: []int{14, 14, 20, 0, 0}}
-	sp := terminal.ScreenPath{Path: "shot.png", Row: 0, Col0: 6, Col1: 14, Room: 30}
-	if cols, rows := thumbRoom(sp, g); cols != 29 || rows != 2 {
-		t.Errorf("room %d cells, %d rows; want 29 and 2 (a row ending on the path's last cell is blank)", cols, rows)
+// Thumbnails go in the rows under their line that are blank from where
+// the first starts on, up to thumbRows, never on the cursor's row at or
+// past that; side by side, as many as fit the row.
+func TestThumbRows(t *testing.T) {
+	g := terminal.ScreenGrid{CellW: 8, CellH: 16, Cols: 40, Ends: []int{30, 0, 0, 0, 5, 0}}
+	if n := blankRows(g, 1, 6); n != 3 {
+		t.Errorf("rows 1 to 3 blank: %d, want 3", n)
 	}
-	g.Ends[1] = 15
-	if _, rows := thumbRoom(sp, g); rows != 1 {
-		t.Errorf("a character in the path's last column under it: %d rows, want 1", rows)
+	g.Ends[2] = 7
+	if n := blankRows(g, 1, 6); n != 1 {
+		t.Errorf("row 2 has text from col 6: %d, want 1", n)
 	}
-	g.Ends[1] = 0
-	g.Cursor, g.CursorRow, g.CursorCol = true, 1, 0
-	if _, rows := thumbRoom(sp, g); rows != 2 {
-		t.Errorf("the cursor left of the path under it: %d rows, want 2", rows)
+	g.Ends[2] = 6
+	if n := blankRows(g, 1, 6); n != 3 {
+		t.Errorf("row 2 ends before col 6: %d, want 3", n)
 	}
-	g.CursorCol = 20
-	if _, rows := thumbRoom(sp, g); rows != 1 {
-		t.Errorf("the cursor under the thumbnail: %d rows, want 1", rows)
+	if n := blankRows(g, 4, 2); n != 0 {
+		t.Errorf("text right under: %d, want 0", n)
 	}
-	g.CursorRow = 0
-	if _, rows := thumbRoom(sp, g); rows != 0 {
-		t.Errorf("the cursor after the path on its row: %d rows, want none", rows)
+	g.Cursor, g.CursorRow, g.CursorCol = true, 2, 8
+	if n := blankRows(g, 1, 6); n != 1 {
+		t.Errorf("the cursor on row 2 past col 6: %d, want 1", n)
 	}
-	g.Cursor = false
-	sp.Room = 2
-	if _, rows := thumbRoom(sp, g); rows != 0 {
-		t.Errorf("two blank cells after the path: %d rows, want none", rows)
+	g.CursorCol = 2
+	if n := blankRows(g, 1, 6); n != 3 {
+		t.Errorf("the cursor on row 2 before col 6: %d, want 3", n)
 	}
-	sp.Room = 6
-	if r, ok := thumbPlace(sp, g, 1000, 500); !ok || r.X+r.W > float32(sp.Col1+sp.Room)*g.CellW {
-		t.Errorf("a wide picture in 6 cells: %+v, %v; it must end within them", r, ok)
+	// Same-size squares two rows tall side by side, as many as fit from
+	// col 6 of 40.
+	rects := layoutThumbs(g, 1, 6, 2, 20)
+	if len(rects) != 8 {
+		t.Fatalf("%d fit, want 8", len(rects))
+	}
+	if r := rects[0]; r.X != 6*8 || r.Y != 16+2 || r.W != 28 || r.H != 28 {
+		t.Errorf("the first is %+v, want 48,18 and 28 square", r)
+	}
+	if rects[1].X != rects[0].X+28+4 || rects[1].Y != rects[0].Y {
+		t.Errorf("the second is %+v", rects[1])
+	}
+	if last := rects[len(rects)-1]; last.X+last.W > 40*8-4 {
+		t.Errorf("the last ends past the row: %+v", last)
+	}
+}
+
+// The images Lys pastes into a pane get the placeholders an agent shows
+// for them next, by number, not those it showed before.
+func TestBindMarks(t *testing.T) {
+	a := testApp(t)
+	mark := func(m string) terminal.ScreenPath { return terminal.ScreenPath{Path: m, Mark: true} }
+	a.pasted = map[string]*pastedImages{"a": {paths: []string{"/p/1.png", "/p/2.png"}, seen: map[string]bool{"[Image #9]": true}, at: time.Now()}}
+	a.bindMarks("a", []terminal.ScreenPath{mark("[Image #9]"), mark("[Image #10]")})
+	if a.pasted["a"] == nil {
+		t.Fatal("bound two images to one new placeholder")
+	}
+	a.bindMarks("a", []terminal.ScreenPath{mark("[Image #9]"), mark("[Image #11]"), mark("[Image #10]"), mark("[Image #11]")})
+	if got := a.marks["a"]; got["[Image #10]"] != "/p/1.png" || got["[Image #11]"] != "/p/2.png" || got["[Image #9]"] != "" {
+		t.Errorf("marks %v", got)
+	}
+	if a.pasted["a"] != nil {
+		t.Error("the paste is still waiting")
+	}
+	a.pasted["a"] = &pastedImages{paths: []string{"/p/3.png"}, at: time.Now().Add(-time.Minute)}
+	a.bindMarks("a", []terminal.ScreenPath{mark("[Image #12]")})
+	if a.marks["a"]["[Image #12]"] != "" || a.pasted["a"] != nil {
+		t.Error("an old paste bound a placeholder")
 	}
 }
 

@@ -86,6 +86,9 @@ type fileView struct {
 	zoom   float32
 	scroll ui.ScrollState
 	box    ui.Rect // the viewer's room for the picture, as last laid out
+	// panning tells the picture is dragged, from panAt in the viewer.
+	panning bool
+	panAt   [2]float32
 	// imgSize and imgMod are the file's as the picture was read.
 	imgSize, imgMod int64
 	busy            bool

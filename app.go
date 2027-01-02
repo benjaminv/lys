@@ -206,8 +206,11 @@ type App struct {
 	previewShown bool
 	arrived      map[string]bool
 	copyText     string
-	peek         peek              // the image a path Command hovers shows
-	thumbs       map[string]*thumb // of images paths printed in panes name
+	peek         peek                         // the image a path Command hovers shows
+	thumbs       map[string]*thumb            // of images paths printed in panes name
+	pasted       map[string]*pastedImages     // by pane, awaiting an agent's placeholders
+	marks        map[string]map[string]string // the images of placeholders, by pane
+	lightbox     *lightbox                    // an image shown large over the window
 	// from is the host whose program asked for the action being run (kero
 	// do), nil for the user's.
 	from   *host
@@ -978,6 +981,9 @@ func (a *App) termOptions(id string, conn *gated) terminal.Options {
 			return false
 		},
 		OpenLink: func(link string) bool { return a.openLink(id, link) },
+		// What Claude Code shows for an image pasted into it, which gets
+		// the image's thumbnail (imageThumbs).
+		ScreenMarks: imageMark,
 		// An image alone on the clipboard pastes as the path of a file
 		// with it, which agents take as an image they attach.
 		OnPaste: func(d transfer.Data) bool { return a.pasteImage(id, d) },

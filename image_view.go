@@ -119,17 +119,52 @@ func (a *App) zoomButtons(c *ui.Context, pal *palette, fv *fileView) {
 // or at a scale the zoom buttons, a pinch or Command with the wheel set,
 // which scrolls both ways.
 func (a *App) imageViewer(c *ui.Context, pal *palette, fv *fileView) {
-	box := ui.ScrollBoth(c.Key("img-" + fv.path)).Grow(1).FillWidth().MinHeight(0).TrackScroll(&fv.scroll)
-	if r := box.LayoutBounds(); r.W > 0 && r.H > 0 {
-		fv.box = r
-	}
 	pw, ph := fv.img.Size()
 	s := fv.scale()
 	w, h := max(float32(pw)*s, 1), max(float32(ph)*s, 1)
+	// Larger than the viewer, the picture drags around in it.
+	pannable := fv.box.W > 0 && (w+2*imagePad > fv.box.W+0.5 || h+2*imagePad > fv.box.H+0.5)
+	if !pannable {
+		fv.panning = false
+	}
+	pan := ui.Box(c.Key("img-pan-" + fv.path)).Grow(1).FillWidth().MinHeight(0)
+	switch {
+	case fv.panning:
+		pan.Cursor(ui.CursorGrabbing)
+	case pannable:
+		pan.Cursor(ui.CursorGrab)
+	}
+	pan.Children(func() { a.imageCanvas(c, fv, w, h, pannable) })
+	if fv.box.W == 0 {
+		c.After(0)
+	}
+}
+
+// imageCanvas is the picture, w by h, in the viewer's scroll container,
+// which pinches and Command with the wheel zoom, and which drags around
+// while pannable.
+func (a *App) imageCanvas(c *ui.Context, fv *fileView, w, h float32, pannable bool) {
+	box := ui.ScrollBoth(c.Key("img-" + fv.path)).Fill().TrackScroll(&fv.scroll)
+	if r := box.LayoutBounds(); r.W > 0 && r.H > 0 {
+		fv.box = r
+	}
+	// The pointer in the viewer, from the canvas's place as laid out, which
+	// the scrolling of a drag moves only in the next frame.
+	laid := [2]float32{fv.scroll.X, fv.scroll.Y}
+	inView := func(ev ui.InputEvent) [2]float32 { return [2]float32{ev.X - laid[0], ev.Y - laid[1]} }
 	box.Children(func() {
 		ui.Column(c.Key("canvas")).MinWidth(fv.box.W).MinHeight(fv.box.H).Shrink(0).Center().Padding(imagePad, imagePad, imagePad, imagePad).
 			HandleInput(func(ev ui.InputEvent) bool {
 				switch {
+				case ev.Kind == ui.InputPointerDown && ev.Button == 0 && pannable:
+					fv.panning, fv.panAt = true, inView(ev)
+				case ev.Kind == ui.InputPointerMove && fv.panning:
+					at := inView(ev)
+					fv.scroll.X = min(max(0, fv.scroll.X-(at[0]-fv.panAt[0])), max(0, w+2*imagePad-fv.box.W))
+					fv.scroll.Y = min(max(0, fv.scroll.Y-(at[1]-fv.panAt[1])), max(0, h+2*imagePad-fv.box.H))
+					fv.panAt = at
+				case ev.Kind == ui.InputPointerUp && fv.panning:
+					fv.panning = false
 				case ev.Kind == ui.InputZoom && ev.Scale > 0:
 					fv.zoomTo(fv.scale()*ev.Scale, ev.X, ev.Y)
 				case ev.Kind == ui.InputScroll && ev.Mods&ui.Cmd != 0 && ev.DY != 0 && !ev.Momentum:
@@ -154,7 +189,76 @@ func (a *App) imageViewer(c *ui.Context, pal *palette, fv *fileView) {
 				ui.Image(c, fv.img).Size(w, h).Shrink(0).Fit(ui.Contain)
 			})
 	})
-	if fv.box.W == 0 {
-		c.After(0)
+}
+
+// lightbox is an image opened from a thumbnail in a pane, shown large over
+// the window, as Claude's apps show one: with the viewer's zoom and drag,
+// and a button to open it in the viewer.
+type lightbox struct {
+	sid  string
+	fv   *fileView
+	open bool
+}
+
+// openLightbox shows a file of a pane's host large over the window.
+func (a *App) openLightbox(sid, pid, path string) {
+	a.closePeek()
+	a.lightbox = &lightbox{sid: sid, fv: &fileView{pane: pid, path: path, rel: pathBase(path)}, open: true}
+}
+
+// lightboxView is the large image over the window, while open: Escape or
+// a click beside it closes it.
+func (a *App) lightboxView(c *ui.Context, pal *palette) {
+	lb := a.lightbox
+	if lb == nil {
+		return
+	}
+	fv := lb.fv
+	if h := a.hostOf(fv.pane); !fv.busy && fv.fetched.IsZero() && h.cl != nil {
+		a.loadFile(h.cl, fv, "")
+	}
+	toViewer := false
+	ui.DialogBase(c.Key("lightbox"), &lb.open, func(backdrop, panel ui.Element) {
+		backdrop.Background(pal.overlay)
+		floating(panel.WidthPercent(88).HeightPercent(88).Radius(14).Background(pal.popover).Clip(), pal).Label(fv.rel)
+		ui.Row(c.Key("lb-hdr")).Height(headerH).Shrink(0).AlignItems(ui.Center).Padding(0, 10, 0, 16).Gap(8).Children(func() {
+			ui.Icon(c, fileIcon).Size(14, 14).TextColor(pal.textFaint).Shrink(0)
+			ui.Text(c, fv.rel).FontSize(14).FontWeight(600).TextColor(pal.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(fv.path)
+			if fv.img != nil {
+				pw, ph := fv.img.Size()
+				ui.Text(c, itoa(pw)+" × "+itoa(ph)).FontSize(12.5).FontFeatures("tnum").TextColor(pal.textFaint).SingleLine().Ellipsis("…").Shrink(4).MinWidth(0)
+			}
+			ui.Box(c).Grow(1)
+			if fv.img != nil {
+				a.zoomButtons(c, pal, fv)
+				iconButton(c, "lb-viewer", sidebarRightIcon, locales.ImageOpenInViewer(), pal, func() { toViewer = true })
+			}
+			iconButton(c, "lb-close", closeIcon, locales.CommonClose(), pal, func() { lb.open = false })
+		})
+		ui.Column(c.Key("lb-body")).Grow(1).MinHeight(0).Children(func() {
+			switch {
+			case fv.gone:
+				a.sideMessage(c, pal, locales.FilesGone(), fv.path)
+			case fv.large:
+				a.sideMessage(c, pal, locales.ChangesTooLarge(), "")
+			case fv.img != nil:
+				a.imageViewer(c, pal, fv)
+			case fv.binary:
+				a.sideMessage(c, pal, locales.ChangesBinary(), "")
+			case fv.err != "":
+				a.sideMessage(c, pal, locales.FilesCantReadFile(), fv.err)
+			default:
+				ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
+			}
+		})
+	})
+	if toViewer {
+		lb.open = false
+		sid, pid, path := lb.sid, fv.pane, fv.path
+		a.defer_(func() { a.viewFile(sid, pid, path, a.viewerRel(sid, pid, path)) })
+	}
+	if !lb.open {
+		a.lightbox = nil
+		a.focusTerminal()
 	}
 }

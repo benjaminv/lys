@@ -708,6 +708,7 @@
   "changesOpenFile": "Open File",
   "changesUnified": "Unified",
   "changesSplit": "Side by Side",
+  "imageOpenInViewer": "Open in Viewer",
   "imageOpenThumb": "Open {name}",
   "imageZoomIn": "Zoom In",
   "imageZoomOut": "Zoom Out",

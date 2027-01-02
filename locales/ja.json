@@ -546,6 +546,7 @@
   "changesOpenFile": "ファイルを開く",
   "changesUnified": "統合表示",
   "changesSplit": "左右に並べて表示",
+  "imageOpenInViewer": "ビューアで開く",
   "imageOpenThumb": "{name} を開く",
   "imageZoomIn": "拡大",
   "imageZoomOut": "縮小",

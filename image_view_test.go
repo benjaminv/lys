@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"testing"
 	"time"
 
@@ -81,6 +82,18 @@ func TestImageViewerZooms(t *testing.T) {
 	if fv.zoom != 1 {
 		t.Fatalf("Actual Size zoomed to %v", fv.zoom)
 	}
+	// Larger than the viewer, it drags around.
+	tt.Frame()
+	x0, y0 := fv.box.X+fv.box.W/2, fv.box.Y+fv.box.H/2
+	sx, sy := fv.scroll.X, fv.scroll.Y
+	tt.Press(x0, y0)
+	tt.Move(x0+100, y0+40)
+	tt.Release(x0+100, y0+40)
+	tt.Frame()
+	if math.Abs(float64(fv.scroll.X-(sx-100))) > 0.01 || math.Abs(float64(fv.scroll.Y-(sy-40))) > 0.01 {
+		t.Fatalf("a drag of 100,40 scrolled from %v,%v to %v,%v", sx, sy, fv.scroll.X, fv.scroll.Y)
+	}
+	tt.Advance(time.Second)
 	if err := tt.Click(locales.ImageZoomIn()); err != nil {
 		t.Fatal(err)
 	}

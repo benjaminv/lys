@@ -5456,6 +5456,16 @@ func (msgs Messages) ChangesSplit() string {
 	return Catalog.Format(msgs.locale, "changesSplit", nil)
 }
 
+// ImageOpenInViewer says "Open in Viewer"
+// in the language the app shows.
+func ImageOpenInViewer() string { return In(i18n.Locale()).ImageOpenInViewer() }
+
+// ImageOpenInViewer says "Open in Viewer"
+// in the language of msgs.
+func (msgs Messages) ImageOpenInViewer() string {
+	return Catalog.Format(msgs.locale, "imageOpenInViewer", nil)
+}
+
 // ImageOpenThumb says "Open {name}"
 // in the language the app shows.
 func ImageOpenThumb(name string) string { return In(i18n.Locale()).ImageOpenThumb(name) }

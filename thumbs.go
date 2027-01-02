@@ -5,6 +5,9 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,84 +191,199 @@ func (a *App) pruneThumbs() {
 	}
 }
 
-// thumbRoom is the room for a thumbnail beside a path, in cells: the blank
-// ones after it on its row, less one, and the rows under it blank from the
-// path's last cell on, up to thumbRows; none on or over the cursor's row
-// where the cursor is past the path's start, where the user types.
-func thumbRoom(sp terminal.ScreenPath, g terminal.ScreenGrid) (cols, rows int) {
-	cursorAt := func(row int) bool { return g.Cursor && g.CursorRow == row && g.CursorCol >= sp.Col0 }
-	if sp.Room < 3 || cursorAt(sp.Row) {
-		return 0, 0
+// blankRows is how many rows from row are blank from col on, up to
+// thumbRows, for thumbnails: none on the cursor's row at or past col,
+// where the user types.
+func blankRows(g terminal.ScreenGrid, row, col int) int {
+	n := 0
+	for n < thumbRows {
+		r := row + n
+		if r >= len(g.Ends) || g.Ends[r] > col || g.Cursor && g.CursorRow == r && g.CursorCol >= col {
+			break
+		}
+		n++
 	}
-	rows = 1
-	for rows < thumbRows && sp.Row+rows < len(g.Ends) && g.Ends[sp.Row+rows] <= sp.Col1 && !cursorAt(sp.Row+rows) {
-		rows++
-	}
-	return sp.Room - 1, rows
+	return n
 }
 
-// thumbPlace is where a thumbnail of a picture pw by ph shows beside a
-// path, in DIPs relative to the terminal's view, or false where there is
-// too little room.
-func thumbPlace(sp terminal.ScreenPath, g terminal.ScreenGrid, pw, ph int) (ui.Rect, bool) {
-	cols, rows := thumbRoom(sp, g)
-	if rows == 0 || pw <= 0 || ph <= 0 {
-		return ui.Rect{}, false
+// layoutThumbs places n thumbnails, same-size squares as tall as rows
+// rows, side by side from the cell at col of row, as many as fit the
+// grid's width: in DIPs relative to the terminal's view.
+func layoutThumbs(g terminal.ScreenGrid, row, col, rows, n int) []ui.Rect {
+	var out []ui.Rect
+	box := g.Cells(row, col, g.Cols)
+	side := float32(rows)*g.CellH - 4
+	x, right := box.X, box.X+box.W-g.CellW/2
+	for range n {
+		if x+side > right || side < 8 {
+			break
+		}
+		out = append(out, ui.Rect{X: x, Y: box.Y + 2, W: side, H: side})
+		x += side + g.CellW/2
 	}
-	at := g.Cells(sp.Row, sp.Col0, sp.Col1)
-	tall := float32(rows)*g.CellH - 4
-	wide := tall * float32(pw) / float32(ph)
-	// Within the blank cells, from half a cell after the path.
-	if room := (float32(cols)-0.5)*g.CellW - 1; wide > room {
-		wide, tall = room, room*float32(ph)/float32(pw)
-	}
-	if tall < g.CellH*0.6 || wide < 8 {
-		return ui.Rect{}, false
-	}
-	return ui.Rect{X: at.X + at.W + g.CellW*0.5, Y: at.Y + 2, W: wide, H: tall}, true
+	return out
 }
 
-// imageThumbs marks the paths of images a pane's terminal shows, and shows
-// each one's thumbnail beside it where the cells after it are blank, over
-// the terminal: a click opens the image in the viewer.
-func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *proto.Pane, term *terminal.Terminal) {
+// imageMark matches the placeholder Claude Code shows for an image pasted
+// into it, in place of the path Lys typed.
+var imageMark = regexp.MustCompile(`\[Image #\d+\]`)
+
+// pastedImages are images Lys pasted into a pane, as paths on its host,
+// for an agent's placeholders that show next (imageMark): the marks the
+// pane showed before, seen, are none of theirs.
+type pastedImages struct {
+	paths []string
+	seen  map[string]bool
+	at    time.Time
+}
+
+// notePaste keeps the images pasted into a pane, of the paths typed there,
+// to learn the placeholders an agent shows for them.
+func (a *App) notePaste(id string, paths []string) {
+	var imgs []string
+	for _, p := range paths {
+		if isImage(p) {
+			imgs = append(imgs, p)
+		}
+	}
+	e := a.terms[id]
+	if len(imgs) == 0 || e == nil || e.term == nil {
+		return
+	}
+	seen := map[string]bool{}
+	sps, _ := e.term.ScreenPaths()
+	for _, sp := range sps {
+		if sp.Mark {
+			seen[sp.Path] = true
+		}
+	}
+	if a.pasted == nil {
+		a.pasted = map[string]*pastedImages{}
+	}
+	a.pasted[id] = &pastedImages{paths: imgs, seen: seen, at: time.Now()}
+}
+
+// markNumber is the number of a placeholder, as 12 of "[Image #12]".
+func markNumber(m string) int {
+	n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(m, "[Image #"), "]"))
+	return n
+}
+
+// bindMarks gives the images last pasted into a pane the placeholders that
+// showed since, the highest numbers in order: an agent numbers them as
+// they come.
+func (a *App) bindMarks(id string, sps []terminal.ScreenPath) {
+	pi := a.pasted[id]
+	if pi == nil {
+		return
+	}
+	if time.Since(pi.at) > 15*time.Second {
+		delete(a.pasted, id)
+		return
+	}
+	var fresh []string
+	for _, sp := range sps {
+		if sp.Mark && !pi.seen[sp.Path] && !slices.Contains(fresh, sp.Path) {
+			fresh = append(fresh, sp.Path)
+		}
+	}
+	if len(fresh) < len(pi.paths) {
+		return
+	}
+	slices.SortFunc(fresh, func(x, y string) int { return markNumber(x) - markNumber(y) })
+	fresh = fresh[len(fresh)-len(pi.paths):]
+	if a.marks == nil {
+		a.marks = map[string]map[string]string{}
+	}
+	if a.marks[id] == nil {
+		a.marks[id] = map[string]string{}
+	}
+	for i, m := range fresh {
+		a.marks[id][m] = pi.paths[i]
+	}
+	delete(a.pasted, id)
+}
+
+// imageThumbs marks the paths of images a pane's terminal shows, and the
+// placeholders of images pasted into an agent there, and shows their
+// thumbnails side by side in the rows under each line they end on, where
+// those are blank, over the terminal: a click shows the image large over
+// the window, and Command over it shows it larger, as over a path.
+func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *proto.Pane, term *terminal.Terminal, termBox ui.Rect) {
 	paths, g := term.ScreenPaths()
 	if len(paths) == 0 || g.CellH <= 0 {
 		return
 	}
+	a.bindMarks(p.ID, paths)
 	h := a.hostOf(p.ID)
 	sid, pid := s.ID, p.ID
+	// The images of each line, by the row they end on.
+	type image struct {
+		sp   terminal.ScreenPath
+		link string
+	}
+	lines := map[int][]image{}
+	var order []int
 	for _, sp := range paths {
-		if !isImage(lineSuffix.ReplaceAllString(sp.Path, "")) {
+		link := sp.Path
+		if sp.Mark {
+			if link = a.marks[pid][sp.Path]; link == "" {
+				continue
+			}
+		}
+		if !isImage(lineSuffix.ReplaceAllString(link, "")) {
 			continue
 		}
-		// Only those with room for a thumbnail are read: a listing of
-		// images has none between its names.
-		if _, rows := thumbRoom(sp, g); rows == 0 {
+		if _, ok := lines[sp.EndRow]; !ok {
+			order = append(order, sp.EndRow)
+		}
+		lines[sp.EndRow] = append(lines[sp.EndRow], image{sp, link})
+	}
+	for _, row := range order {
+		imgs := lines[row]
+		slices.SortFunc(imgs, func(x, y image) int { return x.sp.EndCol0 - y.sp.EndCol0 })
+		col := imgs[0].sp.EndCol0
+		// Only those with room under their line are read: nothing shows
+		// over text.
+		rows := blankRows(g, row+1, col)
+		if rows == 0 {
 			continue
 		}
-		th := a.thumbFor(h, p.ID, sp.Path)
-		if th.none || th.path == "" || th.bm == nil {
-			continue
+		var shown []image
+		var ths []*thumb
+		for _, im := range imgs {
+			th := a.thumbFor(h, pid, im.link)
+			if th.none || th.path == "" || th.bm == nil {
+				continue
+			}
+			shown, ths = append(shown, im), append(ths, th)
 		}
-		pw, ph := th.bm.Size()
-		r, ok := thumbPlace(sp, g, pw, ph)
-		if !ok {
-			continue
+		rects := layoutThumbs(g, row+1, col, rows, len(shown))
+		for i, im := range shown[:len(rects)] {
+			sp, r, th := im.sp, rects[i], ths[i]
+			key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0) + "-" + itoa(sp.EndRow)
+			line := func(k string, row, col0, col1 int) {
+				at := g.Cells(row, col0, col1)
+				ui.Box(c.Key(key+k)).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().
+					Background(pal.accent.Alpha(0.75))
+			}
+			line("-line", sp.Row, sp.Col0, sp.Col1)
+			if sp.EndRow != sp.Row {
+				line("-line2", sp.EndRow, sp.EndCol0, sp.EndCol1)
+			}
+			path, name := th.path, pathBase(th.path)
+			b := ui.ButtonBase(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
+				Radius(3).Border(1, pal.divider).Label(locales.ImageOpenThumb(name)).Tooltip(name)
+			if b.Clicked() {
+				a.defer_(func() { a.openLightbox(sid, pid, path) })
+			}
+			if b.Hovered() && c.Modifiers()&ui.Cmd != 0 {
+				a.imagePeek(pid, path, r, termBox)
+			}
+			b.Children(func() {
+				ui.Image(c, th.bm).Fill().Fit(ui.Cover).Radius(2)
+			})
 		}
-		at := g.Cells(sp.Row, sp.Col0, sp.Col1)
-		key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0)
-		ui.Box(c.Key(key+"-line")).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().
-			Background(pal.accent.Alpha(0.75))
-		path, name := th.path, pathBase(th.path)
-		b := ui.ButtonBase(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-			Radius(3).Border(1, pal.divider).Label(locales.ImageOpenThumb(name)).Tooltip(name)
-		if b.Clicked() {
-			a.defer_(func() { a.viewFile(sid, pid, path, a.viewerRel(sid, pid, path)) })
-		}
-		b.Children(func() {
-			ui.Image(c, th.bm).Fill().Fit(ui.Cover).Radius(2)
-		})
 	}
 }
 
