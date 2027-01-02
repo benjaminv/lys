@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.12
+
+- Images open in the viewer: click a PNG, JPEG, GIF, WebP or BMP in
+  Files to see it, on this machine or another host. It fits the
+  viewer; zoom with the buttons in the header, a pinch, or Command and
+  the scroll wheel.
+- An image path printed in a terminal shows a small thumbnail beside it
+  where the space after it is blank. Click the thumbnail to open the
+  image in the viewer.
+
 ## 2.0.11
 
 - tmux windows are listed in one place, under a "tmux" divider. A window
