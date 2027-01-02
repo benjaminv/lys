@@ -216,7 +216,7 @@ func TestCardSizes(t *testing.T) {
 			t.Errorf("cardSize(%v, %d, %v, %v) = %v × %v, want %v × %v", c.aspect, c.n, c.s, c.w, w, h, c.cw, c.ch)
 		}
 	}
-	rects, h := flowCards([][2]float32{{288, 144}, {288, 144}, {285, 192}, {258, 190}}, 900)
+	rects, h := flowCards([][2]float32{{288, 144}, {288, 144}, {285, 192}, {258, 190}}, 900, imgPad)
 	if rects[0].Y != imgPad+192-144 || rects[2].Y != imgPad || rects[1].X != 288+imgGap || rects[2].X != 2*(288+imgGap) {
 		t.Errorf("the first row is %+v", rects[:3])
 	}
@@ -346,7 +346,7 @@ func TestMarkThumbnailInPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	term.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n> testing screenshot [Image #3]\r\n  L  [Image #3]\r\n\r\n  Ran 1 shell command\r\n"))
+	term.Feed([]byte("\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n> testing screenshot [Image #3]\r\n  ⎿  [Image #3]\r\n\r\n  Ran 1 shell command\r\n"))
 	a.terms["a"] = &termEntry{term: term}
 	a.marks = map[string]map[string]string{"a": {"[Image #3]": path}}
 	tt := ui.NewTester(a.view, 1100, 640)
@@ -356,7 +356,7 @@ func TestMarkThumbnailInPane(t *testing.T) {
 		t.Fatalf("thumbnails asked for %d images, want 1: %v", len(a.thumbs), a.thumbs)
 	}
 	for _, th := range a.thumbs {
-		th.busy, th.checked, th.path, th.bm = false, time.Now(), path, thumbBitmap(pngOf(60, 30), nil)
+		th.busy, th.checked, th.path, th.bm = false, time.Now(), path, pic(2, 1)
 	}
 	tt.Frame()
 	shot(t, tt, "mark-thumb")
@@ -406,7 +406,7 @@ func TestCardsFullScreenFlows(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for k, th := range a.thumbs {
-		th.busy, th.checked, th.bm = false, time.Now(), thumbBitmap(pngOf(60, 30), nil)
+		th.busy, th.checked, th.bm = false, time.Now(), pic(2, 1)
 		th.path = one
 		if strings.HasSuffix(k, "paste-2.png") {
 			th.path = two
@@ -439,8 +439,8 @@ func TestCardsFullScreenFlows(t *testing.T) {
 	}
 }
 
-// Only the images of the lines that get room are read: a listing of many
-// on a full screen reads those of the lowest lines, not all of them.
+// Only the lowest images on a screen are read, thumbsShown of them: a
+// listing of many reads those of the lowest lines, not all of them.
 func TestCardsReadOnlyWhatFits(t *testing.T) {
 	a := testApp(t)
 	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
@@ -462,12 +462,7 @@ func TestCardsReadOnlyWhatFits(t *testing.T) {
 	term.Feed([]byte(b.String()))
 	tt.Frame()
 	tt.Frame()
-	// Half the pane holds rows*CellH/2 over the least room; none is read
-	// yet, so each counts as shown.
-	_, g := term.ScreenPaths()
-	sc := cardScales[len(cardScales)-1]
-	_, ch := cardSize(0, 1, sc, float32(g.Cols)*g.CellW)
-	most := int(float32(rows)*g.CellH/2/wholeRows(ch+2*imgPad, g.CellH)) + 1
+	most := thumbsShown
 	if n := len(a.thumbs); n == 0 || n > most {
 		t.Errorf("read %d images of %d lines, want at most %d", n, rows, most)
 	}
@@ -496,7 +491,7 @@ func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		for _, th := range a.thumbs {
-			th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, "shot.png"), thumbBitmap(pngOf(60, 30), nil)
+			th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, "shot.png"), pic(2, 1)
 		}
 		tt.Frame()
 		tt.Frame()
@@ -552,7 +547,7 @@ func TestFourPastesBind(t *testing.T) {
 		}
 	}
 	for k, th := range a.thumbs {
-		th.busy, th.checked, th.bm = false, time.Now(), thumbBitmap(pngOf(60, 30), nil)
+		th.busy, th.checked, th.bm = false, time.Now(), pic(2, 1)
 		for _, p := range ps {
 			if strings.HasSuffix(k, p) {
 				th.path = p
@@ -602,7 +597,7 @@ func TestCardsFullTextScreen(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for _, th := range a.thumbs {
-		th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, "shot.png"), thumbBitmap(pngOf(60, 30), nil)
+		th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, "shot.png"), pic(2, 1)
 	}
 	tt.Frame()
 	tt.Frame()
@@ -647,7 +642,7 @@ func TestMarksCardOncePerImage(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for k, th := range a.thumbs {
-		th.busy, th.checked, th.bm = false, time.Now(), thumbBitmap(pngOf(60, 30), nil)
+		th.busy, th.checked, th.bm = false, time.Now(), pic(2, 1)
 		th.path = one
 		if strings.HasSuffix(k, "paste-2.png") {
 			th.path = two
@@ -697,7 +692,7 @@ func TestCardsTmuxFooter(t *testing.T) {
 	tt.Frame()
 	_, g0 := term.ScreenPaths()
 	for _, th := range a.thumbs {
-		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), one
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), pic(2, 1), one
 	}
 	tt.Frame()
 	tt.Frame()
@@ -729,7 +724,7 @@ func TestThreeCardsInARow(t *testing.T) {
 	for cols := 57; cols <= 140; cols++ {
 		width := float32(cols) * 6.6
 		w, h := cardSize(1.5, 3, 1, width)
-		rects, _ := flowCards([][2]float32{{w, h}, {w, h}, {w, h}}, width)
+		rects, _ := flowCards([][2]float32{{w, h}, {w, h}, {w, h}}, width, imgPad)
 		if rects[2].Y != rects[0].Y {
 			t.Errorf("%d columns: the third card wraps", cols)
 		}
@@ -795,7 +790,7 @@ func TestCardsTopLineDoesNotShrink(t *testing.T) {
 		if strings.HasSuffix(k, "old.png") {
 			n = "old.png"
 		}
-		th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, n), thumbBitmap(pngOf(30, 60), nil)
+		th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, n), pic(1, 2)
 	}
 	tt.Frame()
 	tt.Frame()
@@ -804,8 +799,10 @@ func TestCardsTopLineDoesNotShrink(t *testing.T) {
 	if !ok {
 		t.Fatal("no card for the newest image")
 	}
-	if r.H != cardOne {
-		t.Errorf("the newest card is %v tall, want %v", r.H, cardOne)
+	// A path a program printed shows a preview, three rows tall.
+	_, g := term.ScreenPaths()
+	if want := previewRows*g.CellH - 2*previewPad; r.H != want {
+		t.Errorf("the newest preview is %v tall, want %v", r.H, want)
 	}
 	if _, ok := tt.Find(locales.ImageOpenThumb("old.png")); ok {
 		t.Error("a card for the line at the top")
@@ -851,7 +848,7 @@ func TestCmdHoverWithCards(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for k, th := range a.thumbs {
-		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), shotPath
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), pic(2, 1), shotPath
 		if strings.HasSuffix(k, "paste-1.png") {
 			th.path = pasted
 		}
@@ -937,7 +934,7 @@ func TestCardOncePerFile(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for _, th := range a.thumbs {
-		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), p
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), pic(2, 1), p
 	}
 	tt.Frame()
 	tt.Frame()
@@ -975,8 +972,11 @@ func cardsTerm(t *testing.T, a *App, h int, text string) (*ui.Tester, *terminal.
 // readAll lands every thumbnail asked for as a 60 by 30 picture of the file.
 func readAll(a *App) {
 	for k, th := range a.thumbs {
-		_, link, _ := strings.Cut(k[strings.Index(k, "\x00")+1:], "\x00")
-		th.busy, th.checked, th.bm, th.path = false, time.Now(), thumbBitmap(pngOf(60, 30), nil), link
+		dir, link, _ := strings.Cut(k[strings.Index(k, "\x00")+1:], "\x00")
+		if !filepath.IsAbs(link) && dir != "" {
+			link = filepath.Join(dir, link)
+		}
+		th.busy, th.checked, th.bm, th.path = false, time.Now(), pic(2, 1), link
 	}
 }
 
@@ -1023,23 +1023,6 @@ func TestCardsNoRoomUntilRead(t *testing.T) {
 	tt.Frame()
 	if _, g := term.ScreenPaths(); len(g.Gaps) != 0 {
 		t.Errorf("room %+v for no image", g.Gaps)
-	}
-}
-
-// In a short pane the newest line's card stays at least three quarters
-// of its size, older lines going without, rather than all going small.
-func TestCardsStayLargeInShortPane(t *testing.T) {
-	a := testApp(t)
-	_, term := cardsTerm(t, a, 640, "\x1b[?25lone /p/a.png\r\n\r\ntwo /p/b.png\r\n\r\nthree /p/c.png\r\n\r\ndone")
-	_, g := term.ScreenPaths()
-	if len(g.Gaps) == 0 {
-		t.Fatal("no room")
-	}
-	last := g.Gaps[len(g.Gaps)-1]
-	w := float32(g.Cols) * g.CellW
-	_, want := cardSize(2, 1, 0.75, w)
-	if last.Path != "/p/c.png" || last.Height < want {
-		t.Errorf("newest room %+v, want /p/c.png at least %v tall", last, want)
 	}
 }
 
@@ -1108,5 +1091,255 @@ func TestCardsTwoLinesMidPane(t *testing.T) {
 	_, term := cardsTerm(t, a, 900, "\x1b[?25lone /p/a.png\r\n\r\ntwo /p/b.png\r\n\r\ndone")
 	if _, g := term.ScreenPaths(); len(g.Gaps) != 2 {
 		t.Errorf("rooms %+v, want both lines", g.Gaps)
+	}
+}
+
+// pics keeps the test pictures: screenshot-sized, as cards show them.
+var pics = map[[2]int]*ui.Bitmap{}
+
+// pic is a thumbnail of a picture w by h in shape, 1600 on its longer side.
+func pic(w, h int) *ui.Bitmap {
+	k := [2]int{w, h}
+	if pics[k] == nil {
+		f := 1600 / max(w, h)
+		pics[k] = thumbBitmap(pngOf(w*f, h*f), nil)
+	}
+	return pics[k]
+}
+
+// groupScreen is a sent message of Claude Code's with a placeholder on each
+// of lines, its block of repeats under it, and the input box below.
+func groupScreen(lines ...string) string {
+	var b strings.Builder
+	b.WriteString("\x1b[?25l● done\r\n\r\n")
+	for i, l := range lines {
+		if i == 0 {
+			b.WriteString("> " + l + "\r\n")
+		} else {
+			b.WriteString("  " + l + "\r\n")
+		}
+	}
+	for _, m := range imageMark.FindAllString(strings.Join(lines, " "), -1) {
+		b.WriteString("  ⎿  " + m + "\r\n")
+	}
+	b.WriteString("\r\n● Working on it\r\n\r\n──────\r\n> \r\n──────\r\n  auto mode on")
+	return b.String()
+}
+
+// marksApp binds placeholders #1 up to #n to files of the test's folder.
+func marksApp(t *testing.T, n int) (*App, []string) {
+	a := testApp(t)
+	dir := t.TempDir()
+	a.st.Sessions[0].Panes[0].Dir = dir
+	a.marks = map[string]map[string]string{"a": {}}
+	var ps []string
+	for i := 1; i <= n; i++ {
+		p := filepath.Join(dir, "paste-"+itoa(i)+".png")
+		if err := os.WriteFile(p, pngOf(8, 4), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a.marks["a"]["[Image #"+itoa(i)+"]"] = p
+		ps = append(ps, p)
+	}
+	return a, ps
+}
+
+// A sent message's images show large, side by side, in one room under its
+// last line, at the several-image size, as Claude's app shows a prompt's;
+// neither its lines nor the repeats get rooms of their own.
+func TestGroupUnderMessage(t *testing.T) {
+	a, _ := marksApp(t, 2)
+	tt, term := cardsTerm(t, a, 1400, groupScreen("[Image #1] test again.", "[Image #2] no image rendered."))
+	shot(t, tt, "group-two")
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 3 {
+		t.Fatalf("rooms %+v, want one under row 3, the message's last line", g.Gaps)
+	}
+	c1, ok1 := tt.Find(locales.ImageOpenThumb("paste-1.png"))
+	c2, ok2 := tt.Find(locales.ImageOpenThumb("paste-2.png"))
+	if !ok1 || !ok2 {
+		t.Fatal("a card is missing")
+	}
+	if c1.Y+c1.H != c2.Y+c2.H || c2.X <= c1.X || c1.W != c2.W || c1.W != 2*c1.H || c1.W > cardW {
+		t.Errorf("cards %+v, %+v: want side by side, each within 288 × 192 in a 2:1 shape", c1, c2)
+	}
+	if len(a.cards["a"]) != 2 || a.cards["a"][0].path != filepath.Join(a.st.Sessions[0].Panes[0].Dir, "paste-1.png") {
+		t.Errorf("slider cards %+v", a.cards["a"])
+	}
+}
+
+// A message with one image shows it up to 384 tall.
+func TestGroupOfOne(t *testing.T) {
+	a, _ := marksApp(t, 1)
+	a.thumbs = nil
+	tt, _ := cardsTerm(t, a, 1400, groupScreen("look at this [Image #1]"))
+	for _, th := range a.thumbs {
+		th.bm = pic(1, 1)
+	}
+	tt.Frame()
+	tt.Frame()
+	c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png"))
+	if !ok || c.H != 384 || c.W != 384 {
+		t.Errorf("the card %+v, %v: want 384 × 384 for a square picture", c, ok)
+	}
+}
+
+// A placeholder not sent, in the input box, shows a small preview.
+func TestUnsentPreview(t *testing.T) {
+	a, _ := marksApp(t, 1)
+	tt, term := cardsTerm(t, a, 1400, "\x1b[?25l● done\r\n\r\n──────\r\n> [Image #1] typing\r\n──────\r\n  auto mode on")
+	c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png"))
+	_, g := term.ScreenPaths()
+	if !ok || c.H != previewRows*g.CellH-2*previewPad {
+		t.Errorf("the preview %+v, %v", c, ok)
+	}
+	if len(g.Gaps) != 1 || g.Gaps[0].Height != previewRows*g.CellH {
+		t.Errorf("rooms %+v, want one of %d rows", g.Gaps, previewRows)
+	}
+}
+
+// A file a message shows gets no preview for a path naming it too.
+func TestPlaceholderBeatsPath(t *testing.T) {
+	a, _ := marksApp(t, 1)
+	tt, term := cardsTerm(t, a, 1400, "saved paste-1.png\r\n\r\n"+groupScreen("see [Image #1]"))
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row == 0 {
+		t.Errorf("rooms %+v, want the message's only", g.Gaps)
+	}
+	if c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png")); !ok || c.H < 100 {
+		t.Errorf("the message's card %+v, %v", c, ok)
+	}
+}
+
+// A group opens once each image is read or will not be, sized by those
+// read; a preview opens once its file is found, empty until read.
+func TestGroupWaitsPreviewOpensFound(t *testing.T) {
+	a, ps := marksApp(t, 2)
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 1400)
+	tt.Frame()
+	term.Feed([]byte("see shot.png\r\n\r\n" + groupScreen("one [Image #1]", "two [Image #2]")))
+	tt.Frame()
+	tt.Frame()
+	key := func(link string) *thumb { return a.thumbs[thumbKey(a.hostOf("a"), a.workDir("a"), link)] }
+	one, two, shot := key(ps[0]), key(ps[1]), key("shot.png")
+	if one == nil || two == nil || shot == nil {
+		t.Fatalf("not read: %v", a.thumbs)
+	}
+	one.busy, one.bm, one.path = false, pic(2, 1), ps[0]
+	shot.path = "/p/shot.png" // found, not read
+	tt.Frame()
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 0 {
+		t.Fatalf("rooms %+v, want the found preview's only while #2 is read", g.Gaps)
+	}
+	two.busy, two.bad, two.path = false, true, ps[1]
+	tt.Frame()
+	_, g = term.ScreenPaths()
+	if len(g.Gaps) != 2 {
+		t.Fatalf("rooms %+v, want the preview's and the message's", g.Gaps)
+	}
+	if c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png")); !ok || c.W != 2*c.H || c.H <= cardH {
+		t.Errorf("the one image read shows %+v, %v: want the one-image size", c, ok)
+	}
+	if len(a.cards["a"]) != 1 {
+		t.Errorf("slider cards %+v, want the one read", a.cards["a"])
+	}
+}
+
+// A block of repeats the pane's top cuts may show fewer images than the
+// message has: the several-image size.
+func TestGroupCutAtTop(t *testing.T) {
+	a, _ := marksApp(t, 1)
+	tt, term := cardsTerm(t, a, 1400, "\x1b[?25l  ⎿  [Image #1]\r\n\r\n● done\r\n")
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || g.Gaps[0].Row != 0 {
+		t.Fatalf("rooms %+v, want under the block", g.Gaps)
+	}
+	if c, ok := tt.Find(locales.ImageOpenThumb("paste-1.png")); !ok || c.H > cardH {
+		t.Errorf("the card %+v, %v: want the several-image size", c, ok)
+	}
+}
+
+// With more than half the pane can hold, previews keep their rooms and the
+// messages' cards shrink together; none goes without while one fits.
+func TestGroupsShrinkTogether(t *testing.T) {
+	a, _ := marksApp(t, 3)
+	screen := groupScreen("first [Image #1]") + "\r\n" + groupScreen("second [Image #2]") + "\r\n" + groupScreen("third [Image #3]")
+	tt, term := cardsTerm(t, a, 900, screen)
+	shot(t, tt, "groups-shrink")
+	_, g := term.ScreenPaths()
+	var hs []float32
+	for i := 1; i <= 3; i++ {
+		if c, ok := tt.Find(locales.ImageOpenThumb("paste-" + itoa(i) + ".png")); ok {
+			hs = append(hs, c.H)
+		}
+	}
+	if len(hs) < 2 {
+		t.Fatalf("%d cards of 3 show; rooms %+v", len(hs), g.Gaps)
+	}
+	for _, h := range hs {
+		if h != hs[0] {
+			t.Errorf("cards %v: want one scale", hs)
+		}
+	}
+	if hs[0] >= 384 {
+		t.Errorf("cards %v tall: want shrunk to fit", hs)
+	}
+}
+
+// A paste into the input box, below a sent message with cards, as on
+// Ben's screen: the placeholder binds and shows its preview at once.
+func TestPasteBelowGroupShowsPreview(t *testing.T) {
+	a, ps := marksApp(t, 3)
+	delete(a.marks["a"], "[Image #3]")
+	s := &a.st.Sessions[0]
+	s.Panes[0].Tmux = "board:3"
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1400, 1800)
+	tt.Frame()
+	_, rows := term.Size()
+	sent := groupScreen("[Image #1] test again.", "[Image #2] no image rendered.")
+	screen := func(input string) string {
+		body := sent
+		body = strings.Replace(body, "> \r\n", "> "+input+"\r\n", 1)
+		return "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" + strings.Repeat("\r\n", rows-16) + body + "\x1b[" + itoa(rows) + ";1HBOARD 3:kero"
+	}
+	term.Feed([]byte(screen("")))
+	tt.Frame()
+	tt.Frame()
+	readAll(a)
+	tt.Frame()
+	a.notePaste("a", []string{ps[2]})
+	tt.Frame()
+	term.Feed([]byte(screen("[Image #3] typing")))
+	tt.Frame()
+	tt.Frame()
+	if a.marks["a"]["[Image #3]"] != ps[2] {
+		t.Fatalf("#3 bound to %q", a.marks["a"]["[Image #3]"])
+	}
+	readAll(a)
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "paste-below-group")
+	c, ok := tt.Find(locales.ImageOpenThumb("paste-3.png"))
+	_, g := term.ScreenPaths()
+	if !ok || c.H > previewRows*g.CellH {
+		t.Errorf("the input's preview %+v, %v; rooms %+v", c, ok, g.Gaps)
+	}
+	for _, n := range []string{"paste-1.png", "paste-2.png"} {
+		if c, ok := tt.Find(locales.ImageOpenThumb(n)); !ok || c.H <= previewRows*g.CellH {
+			t.Errorf("the message's card %s %+v, %v", n, c, ok)
+		}
 	}
 }
