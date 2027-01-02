@@ -82,13 +82,15 @@ type fileView struct {
 	gone, large, binary bool
 	// img is the picture of an image file (isImage), which shows in
 	// place of text: zoom is its scale, 0 to fit the viewer.
-	img     *ui.Bitmap
-	zoom    float32
-	scroll  ui.ScrollState
-	box     ui.Rect // the viewer's room for the picture, as last laid out
-	busy    bool
-	stamp   string
-	fetched time.Time
+	img    *ui.Bitmap
+	zoom   float32
+	scroll ui.ScrollState
+	box    ui.Rect // the viewer's room for the picture, as last laid out
+	// imgSize and imgMod are the file's as the picture was read.
+	imgSize, imgMod int64
+	busy            bool
+	stamp           string
+	fetched         time.Time
 }
 
 // maxView bounds the files the viewer shows as text.
@@ -387,7 +389,7 @@ func (a *App) fileViewer(c *ui.Context, pal *palette, s *proto.Session, fv *file
 		a.imageViewer(c, pal, fv)
 	case fv.binary:
 		a.sideMessage(c, pal, locales.ChangesBinary(), "")
-	case fv.st == nil && fv.err != "" && fv.img == nil:
+	case fv.st == nil && fv.err != "":
 		a.sideMessage(c, pal, locales.FilesCantReadFile(), fv.err)
 	case fv.st == nil:
 		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
@@ -409,10 +411,17 @@ func (a *App) loadFile(cl *client.Client, fv *fileView, stamp string) {
 		limit = maxImage
 	}
 	prev, had := fv.hash, fv.img != nil
+	size, mod := fv.imgSize, fv.imgMod
 	go func() {
 		var st proto.FSStat
 		var data []byte
 		err := cl.Call("fs.stat", proto.FSStatParams{Path: fv.path}, &st)
+		// An image shown that kept its time and size is not read again.
+		unchanged := image && had && err == nil && st.Exists && st.Mod != 0 && st.Mod == mod && st.Size == size
+		if unchanged {
+			a.update(func() { fv.busy, fv.fetched, fv.stamp = false, time.Now(), stamp })
+			return
+		}
 		if err == nil && st.Exists && !st.Dir && st.Size <= limit {
 			var r proto.FSRead
 			err = cl.Call("fs.read", proto.FSReadParams{Path: fv.path, Max: limit}, &r)
@@ -422,7 +431,7 @@ func (a *App) loadFile(cl *client.Client, fv *fileView, stamp string) {
 		var bm *ui.Bitmap
 		hash := ""
 		if image && err == nil && len(data) > 0 {
-			if hash = git.Hash(data); hash != prev || !had {
+			if hash = git.Hash(data); (hash != prev || !had) && !tooManyPixels(data) {
 				bm, _ = ui.DecodeBitmap(data)
 			}
 		}
@@ -439,6 +448,7 @@ func (a *App) loadFile(cl *client.Client, fv *fileView, stamp string) {
 				if bm != nil {
 					fv.img, fv.hash = bm, hash
 				}
+				fv.imgSize, fv.imgMod = st.Size, st.Mod
 				if fv.img != nil && fv.hash == hash {
 					fv.binary = false
 					return

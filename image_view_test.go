@@ -122,3 +122,19 @@ func TestImageViewerZooms(t *testing.T) {
 		t.Fatalf("a 16 px icon fits at %v, want 1", small.scale())
 	}
 }
+
+// Zooming keeps the point under the pointer where it is in the viewer.
+func TestZoomToKeepsThePoint(t *testing.T) {
+	fv := &fileView{img: testPicture(t, 1000, 1000), zoom: 1}
+	fv.scroll.X, fv.scroll.Y = 100, 50
+	// The point 300 DIPs into the content, 200 into the viewer: 600
+	// into it at twice the scale, so scrolled 400.
+	fv.zoomTo(2, 300, 250)
+	if fv.zoom != 2 || fv.scroll.X != 400 || fv.scroll.Y != 300 {
+		t.Errorf("zoom %v, scroll %v,%v; want 2 and 400,300", fv.zoom, fv.scroll.X, fv.scroll.Y)
+	}
+	fv.zoomTo(100, 0, 0)
+	if fv.zoom != maxZoom {
+		t.Errorf("zoomed past the most to %v", fv.zoom)
+	}
+}

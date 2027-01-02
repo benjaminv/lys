@@ -112,7 +112,7 @@ func fsStat(p proto.FSStatParams) (proto.FSStat, error) {
 		}
 		return proto.FSStat{}, fmt.Errorf("%s: %w", p.Path, err)
 	}
-	return proto.FSStat{Path: path, Exists: true, Dir: st.IsDir(), Size: st.Size()}, nil
+	return proto.FSStat{Path: path, Exists: true, Dir: st.IsDir(), Size: st.Size(), Mod: st.ModTime().UnixNano()}, nil
 }
 
 // maxRead bounds what fs.read reads: an image to preview.

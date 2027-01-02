@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"image"
 	"os"
-	pathpkg "path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,13 +18,14 @@ import (
 
 // thumb is the thumbnail of an image a path printed in a pane names, which
 // shows beside the path: its file, found and read again every few seconds
-// while a pane shows the path, decoded small once it changed.
+// while a pane shows the path with room for it, decoded small once it
+// changed.
 type thumb struct {
 	path    string // the file, on its host; "" until found
 	bm      *ui.Bitmap
 	size    int64
-	mod     time.Time // a local file's
-	none    bool      // no such image, or one that doesn't decode
+	mod     int64 // Unix nanoseconds; 0 from an older kerod
+	none    bool  // no such image, or one that doesn't decode
 	busy    bool
 	checked time.Time
 	used    time.Time
@@ -33,10 +33,16 @@ type thumb struct {
 
 const (
 	thumbPixels  = 192      // a thumbnail's longer side, in pixels
-	thumbBytes   = 16 << 20 // the largest file read for one
+	thumbBytes   = 16 << 20 // the largest file of this machine read for one
+	thumbRemote  = 4 << 20  // of a host, whose reply shares its connection
 	thumbRecheck = 3 * time.Second
-	thumbRows    = 3 // the most rows a thumbnail takes
+	thumbRows    = 3        // the most rows a thumbnail takes
+	thumbLoads   = 3        // files read for thumbnails at once
+	maxPixels    = 64 << 20 // the most pixels an image decodes with
 )
+
+// thumbSlots bounds the files read and decoded for thumbnails at once.
+var thumbSlots = make(chan struct{}, thumbLoads)
 
 // thumbKey keys a path printed in a pane: as its host, from the directory
 // the pane's program runs in, finds it.
@@ -61,18 +67,29 @@ func (a *App) thumbFor(h *host, paneID, link string) *thumb {
 	if th.busy || now.Sub(th.checked) < thumbRecheck {
 		return th
 	}
+	cl := h.cl
+	if h.remote() && cl == nil {
+		return th
+	}
 	th.busy = true
 	had, size, mod := th.bm != nil, th.size, th.mod
-	done := func(path string, st int64, m time.Time, bm *ui.Bitmap, none bool) {
+	// same tells a file that did not change: by its time, else (from an
+	// older kerod) by its size.
+	same := func(st int64, m int64) bool { return had && st == size && (m == mod || m == 0 && mod == 0) }
+	// done lands what the goroutine found; failed tells that it could not
+	// ask, which keeps what the thumbnail showed.
+	done := func(path string, st, m int64, bm *ui.Bitmap, none, failed bool) {
 		a.update(func() {
 			th.busy, th.checked = false, time.Now()
-			if none {
+			switch {
+			case failed:
+			case none:
 				th.none, th.bm, th.path = true, nil, ""
-				return
-			}
-			th.none, th.path, th.size, th.mod = false, path, st, m
-			if bm != nil {
-				th.bm = bm
+			default:
+				th.none, th.path, th.size, th.mod = false, path, st, m
+				if bm != nil {
+					th.bm = bm
+				}
 			}
 		})
 	}
@@ -84,48 +101,61 @@ func (a *App) thumbFor(h *host, paneID, link string) *thumb {
 		go func() {
 			fi, err := os.Stat(path)
 			if err != nil || fi.IsDir() || fi.Size() > thumbBytes {
-				done("", 0, time.Time{}, nil, true)
+				done("", 0, 0, nil, true, false)
 				return
 			}
-			if had && fi.Size() == size && fi.ModTime().Equal(mod) {
-				done(path, size, mod, nil, false)
+			m := fi.ModTime().UnixNano()
+			if same(fi.Size(), m) {
+				done(path, size, mod, nil, false, false)
 				return
 			}
+			thumbSlots <- struct{}{}
 			data, err := os.ReadFile(path)
 			bm := thumbBitmap(data, err)
-			done(path, fi.Size(), fi.ModTime(), bm, bm == nil)
+			<-thumbSlots
+			done(path, fi.Size(), m, bm, bm == nil, false)
 		}()
-		return th
-	}
-	cl := h.cl
-	if cl == nil {
-		th.busy = false
 		return th
 	}
 	path := lineSuffix.ReplaceAllString(link, "")
 	go func() {
 		var st proto.FSStat
-		if err := cl.Call("fs.stat", proto.FSStatParams{Path: path, Base: dir}, &st); err != nil || !st.Exists || st.Dir || st.Size > thumbBytes {
-			done("", 0, time.Time{}, nil, true)
+		if err := cl.Call("fs.stat", proto.FSStatParams{Path: path, Base: dir}, &st); err != nil {
+			done("", 0, 0, nil, false, true)
 			return
 		}
-		// A host says no modification time: a file that kept its size is
-		// taken as the same.
-		if had && st.Size == size {
-			done(st.Path, size, time.Time{}, nil, false)
+		if !st.Exists || st.Dir || st.Size > thumbRemote {
+			done("", 0, 0, nil, true, false)
 			return
 		}
+		if same(st.Size, st.Mod) {
+			done(st.Path, size, mod, nil, false, false)
+			return
+		}
+		thumbSlots <- struct{}{}
 		var r proto.FSRead
-		err := cl.Call("fs.read", proto.FSReadParams{Path: st.Path, Max: thumbBytes}, &r)
-		bm := thumbBitmap(r.Data, err)
-		done(st.Path, st.Size, time.Time{}, bm, bm == nil)
+		err := cl.Call("fs.read", proto.FSReadParams{Path: st.Path, Max: thumbRemote}, &r)
+		<-thumbSlots
+		if err != nil {
+			done("", 0, 0, nil, false, true)
+			return
+		}
+		bm := thumbBitmap(r.Data, nil)
+		done(st.Path, st.Size, st.Mod, bm, bm == nil, false)
 	}()
 	return th
 }
 
+// tooManyPixels reports whether an image says it is larger than maxPixels,
+// which decoding would take gigabytes for.
+func tooManyPixels(data []byte) bool {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	return err != nil || int64(cfg.Width)*int64(cfg.Height) > maxPixels
+}
+
 // thumbBitmap decodes an image small, or nil.
 func thumbBitmap(data []byte, err error) *ui.Bitmap {
-	if err != nil || len(data) == 0 {
+	if err != nil || len(data) == 0 || tooManyPixels(data) {
 		return nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
@@ -158,6 +188,43 @@ func (a *App) pruneThumbs() {
 	}
 }
 
+// thumbRoom is the room for a thumbnail beside a path, in cells: the blank
+// ones after it on its row, less one, and the rows under it blank from the
+// path's last cell on, up to thumbRows; none on or over the cursor's row
+// where the cursor is past the path's start, where the user types.
+func thumbRoom(sp terminal.ScreenPath, g terminal.ScreenGrid) (cols, rows int) {
+	cursorAt := func(row int) bool { return g.Cursor && g.CursorRow == row && g.CursorCol >= sp.Col0 }
+	if sp.Room < 3 || cursorAt(sp.Row) {
+		return 0, 0
+	}
+	rows = 1
+	for rows < thumbRows && sp.Row+rows < len(g.Ends) && g.Ends[sp.Row+rows] <= sp.Col1 && !cursorAt(sp.Row+rows) {
+		rows++
+	}
+	return sp.Room - 1, rows
+}
+
+// thumbPlace is where a thumbnail of a picture pw by ph shows beside a
+// path, in DIPs relative to the terminal's view, or false where there is
+// too little room.
+func thumbPlace(sp terminal.ScreenPath, g terminal.ScreenGrid, pw, ph int) (ui.Rect, bool) {
+	cols, rows := thumbRoom(sp, g)
+	if rows == 0 || pw <= 0 || ph <= 0 {
+		return ui.Rect{}, false
+	}
+	at := g.Cells(sp.Row, sp.Col0, sp.Col1)
+	tall := float32(rows)*g.CellH - 4
+	wide := tall * float32(pw) / float32(ph)
+	// Within the blank cells, from half a cell after the path.
+	if room := (float32(cols)-0.5)*g.CellW - 1; wide > room {
+		wide, tall = room, room*float32(ph)/float32(pw)
+	}
+	if tall < g.CellH*0.6 || wide < 8 {
+		return ui.Rect{}, false
+	}
+	return ui.Rect{X: at.X + at.W + g.CellW*0.5, Y: at.Y + 2, W: wide, H: tall}, true
+}
+
 // imageThumbs marks the paths of images a pane's terminal shows, and shows
 // each one's thumbnail beside it where the cells after it are blank, over
 // the terminal: a click opens the image in the viewer.
@@ -172,37 +239,29 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 		if !isImage(lineSuffix.ReplaceAllString(sp.Path, "")) {
 			continue
 		}
+		// Only those with room for a thumbnail are read: a listing of
+		// images has none between its names.
+		if _, rows := thumbRoom(sp, g); rows == 0 {
+			continue
+		}
 		th := a.thumbFor(h, p.ID, sp.Path)
-		if th.none || th.path == "" {
+		if th.none || th.path == "" || th.bm == nil {
+			continue
+		}
+		pw, ph := th.bm.Size()
+		r, ok := thumbPlace(sp, g, pw, ph)
+		if !ok {
 			continue
 		}
 		at := g.Cells(sp.Row, sp.Col0, sp.Col1)
 		key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0)
 		ui.Box(c.Key(key+"-line")).Absolute().Left(at.X).Top(at.Y+at.H-1.5).Size(at.W, 1.5).PassThrough().
 			Background(pal.accent.Alpha(0.75))
-		if th.bm == nil {
-			continue
-		}
-		// As many rows as are blank from the cell after the path, up to
-		// thumbRows, and as wide as the blank cells after it.
-		rows := 1
-		for rows < thumbRows && sp.Row+rows < len(g.Ends) && g.Ends[sp.Row+rows] <= sp.Col1+1 {
-			rows++
-		}
-		pw, ph := th.bm.Size()
-		tall := float32(rows)*g.CellH - 4
-		wide := tall * float32(pw) / float32(ph)
-		if room := float32(sp.Room-1)*g.CellW - 2; wide > room {
-			wide, tall = room, room*float32(ph)/float32(pw)
-		}
-		if tall < g.CellH*0.6 || wide < 8 {
-			continue
-		}
-		path, name := th.path, pathpkg.Base(filepath.ToSlash(th.path))
-		b := ui.ButtonBase(c.Key(key)).Absolute().Left(at.X+at.W+g.CellW*0.5).Top(at.Y+2).Size(wide, tall).
+		path, name := th.path, pathBase(th.path)
+		b := ui.ButtonBase(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
 			Radius(3).Border(1, pal.divider).Label(locales.ImageOpenThumb(name)).Tooltip(name)
 		if b.Clicked() {
-			a.defer_(func() { a.viewFile(sid, pid, path, a.viewerRel(sid, path)) })
+			a.defer_(func() { a.viewFile(sid, pid, path, a.viewerRel(sid, pid, path)) })
 		}
 		b.Children(func() {
 			ui.Image(c, th.bm).Fill().Fit(ui.Cover).Radius(2)
@@ -210,16 +269,22 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	}
 }
 
-// viewerRel is how the viewer's header names a file: from the Files'
-// root when in it.
-func (a *App) viewerRel(sid, path string) string {
+// viewerRel is how the viewer's header names a file of a pane's host:
+// from the Files' root when in it.
+func (a *App) viewerRel(sid, pid, path string) string {
 	s := a.session(sid)
 	if s == nil {
 		return path
 	}
+	slash := func(p string) string {
+		if a.hostOf(pid).windows() {
+			return strings.ReplaceAll(p, `\`, "/")
+		}
+		return p
+	}
 	if _, root := a.filesRoot(s); root != "" {
-		root = strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
-		if rel, ok := strings.CutPrefix(filepath.ToSlash(path), root); ok {
+		root = strings.TrimSuffix(slash(root), "/") + "/"
+		if rel, ok := strings.CutPrefix(slash(path), root); ok {
 			return rel
 		}
 	}

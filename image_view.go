@@ -132,7 +132,7 @@ func (a *App) imageViewer(c *ui.Context, pal *palette, fv *fileView) {
 				switch {
 				case ev.Kind == ui.InputZoom && ev.Scale > 0:
 					fv.zoomTo(fv.scale()*ev.Scale, ev.X, ev.Y)
-				case ev.Kind == ui.InputScroll && ev.Mods&ui.Cmd != 0 && ev.DY != 0:
+				case ev.Kind == ui.InputScroll && ev.Mods&ui.Cmd != 0 && ev.DY != 0 && !ev.Momentum:
 					k := float32(1.25)
 					if ev.Precise {
 						k = float32(math.Pow(1.01, math.Abs(float64(ev.DY))))

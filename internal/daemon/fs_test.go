@@ -66,7 +66,7 @@ func TestFSListAndStat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.Exists || st.Dir || st.Size != 2 || st.Path != filepath.Join(dir, "file.txt") {
+	if !st.Exists || st.Dir || st.Size != 2 || st.Mod == 0 || st.Path != filepath.Join(dir, "file.txt") {
 		t.Errorf("stat %+v", st)
 	}
 	if st, err := fsStat(proto.FSStatParams{Path: "nope", Base: dir}); err != nil || st.Exists {

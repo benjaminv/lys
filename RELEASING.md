@@ -10,6 +10,17 @@ Two rules come before every step below:
 - A Fable review of the changes comes before every release.
 - The owner approves every push and every release.
 
+## MyGo fork
+
+Lys builds against a fork of MyGo with a patch to its terminal
+(`ScreenPaths`, for image thumbnails): `go.mod` replaces
+`github.com/egoist/mygo` with `github.com/benjaminv/mygo`, branch `lys`.
+To move to a newer MyGo, rebase `lys` onto it in a new branch, never by
+rewriting `lys`: a released `go.mod` names its commit. Tag each commit
+`go.mod` names (`lys-<version>`), push the branch and tag, then
+`go mod edit -replace github.com/egoist/mygo=github.com/benjaminv/mygo@<commit>`
+and `go mod tidy`. Drop the replace once upstream has the patch.
+
 ## Steps
 
 1. Pick the version: a patch (2.0.4 → 2.0.5) for fixes and small

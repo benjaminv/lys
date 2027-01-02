@@ -139,6 +139,9 @@ type (
 		Exists bool   `json:"exists"`
 		Dir    bool   `json:"dir,omitempty"`
 		Size   int64  `json:"size,omitempty"`
+		// Mod is when the file last changed, in Unix nanoseconds: 0 from
+		// a kerod older than 2.0.12.
+		Mod int64 `json:"mod,omitempty"`
 	}
 	// FSReadParams read a file of the host, of at most Max bytes.
 	FSReadParams struct {
