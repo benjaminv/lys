@@ -157,7 +157,7 @@ func TestLineEndAndCards(t *testing.T) {
 		t.Errorf("20 full rows join to %d, want 8", got)
 	}
 	g.Ends = []int{95, 100, 40, 0, 20, 30, 99}
-	rects := layoutCards(g, 0, 20)
+	rects := layoutCards(g, 0, 20, thumbRow)
 	if len(rects) != 7 {
 		t.Fatalf("%d cards fit 800 DIPs, want 7", len(rects))
 	}
@@ -169,7 +169,7 @@ func TestLineEndAndCards(t *testing.T) {
 	}
 	// With room made under row 4, row 0's room is lifted by it.
 	g.Gaps = []terminal.Gap{{Row: 0, Height: thumbRow}, {Row: 4, Height: thumbRow}}
-	if r := layoutCards(g, 0, 1)[0]; r.Y != 16+thumbPad-2*thumbRow {
+	if r := layoutCards(g, 0, 1, thumbRow)[0]; r.Y != 16+thumbPad-2*thumbRow {
 		t.Errorf("row 0's card with two rooms at %v", r.Y)
 	}
 }
@@ -443,5 +443,114 @@ func TestCardsAltScreenOnlyUnderTmux(t *testing.T) {
 		if ok != (tmux != "") {
 			t.Errorf("tmux %q: a card shows %v", tmux, ok)
 		}
+	}
+}
+
+// Four images pasted one after another into Claude Code's input box, a
+// blank line between, each get their placeholder and card, under tmux.
+func TestFourPastesBind(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	s.Panes[0].Tmux = "board:3"
+	dir := t.TempDir()
+	var ps []string
+	for i := range 4 {
+		p := filepath.Join(dir, "paste-"+itoa(i)+".png")
+		if err := os.WriteFile(p, pngOf(60, 30), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ps = append(ps, p)
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }, ScreenMarks: imageMark})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 900)
+	tt.Frame()
+	cols, rows := term.Size()
+	rule := strings.Repeat("─", cols)
+	screen := func(marks []string) string {
+		in := "> " + strings.Join(marks, "\r\n\r\n  ")
+		n := 1 + 2*max(len(marks)-1, 0)
+		return "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" + strings.Repeat("\r\n", rows-n-4) + rule + "\r\n" + in + "\r\n" + rule + "\r\n  auto mode on"
+	}
+	var marks []string
+	for i, p := range ps {
+		a.notePaste("a", []string{p})
+		tt.Frame()
+		marks = append(marks, "[Image #"+itoa(97+i)+"]")
+		term.Feed([]byte(screen(marks)))
+		tt.Frame()
+		tt.Frame()
+	}
+	for i, p := range ps {
+		if got := a.marks["a"]["[Image #"+itoa(97+i)+"]"]; got != p {
+			t.Errorf("#%d bound to %q, want %q (marks %v)", 97+i, got, p, a.marks["a"])
+		}
+	}
+	for k, th := range a.thumbs {
+		th.busy, th.checked, th.bm = false, time.Now(), thumbBitmap(pngOf(60, 30), nil)
+		for _, p := range ps {
+			if strings.HasSuffix(k, p) {
+				th.path = p
+			}
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "four-pastes")
+	shown := 0
+	for _, p := range ps {
+		if _, ok := tt.Find(locales.ImageOpenThumb(filepath.Base(p))); ok {
+			shown++
+		}
+	}
+	// The blank rows at the top go out of view freely: all four show.
+	if shown != 4 {
+		t.Errorf("%d of 4 cards show, want 4", shown)
+	}
+}
+
+// On a screen full of text the rows moved out of view for a card row are
+// gone whole, the rows under it where they were.
+func TestCardsFullTextScreen(t *testing.T) {
+	a := testApp(t)
+	s := &a.st.Sessions[0]
+	dir := t.TempDir()
+	s.Panes[0].Dir = dir
+	if err := os.WriteFile(filepath.Join(dir, "shot.png"), pngOf(60, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	term, err := terminal.New(terminal.Options{Conn: idleConn{make(chan struct{})}, OpenLink: func(link string) bool { return a.openLink("a", link) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	a.terms["a"] = &termEntry{term: term}
+	tt := ui.NewTester(a.view, 1100, 640)
+	tt.Frame()
+	_, rows := term.Size()
+	var b strings.Builder
+	for i := range rows - 3 {
+		b.WriteString("line " + itoa(i) + " of the output\r\n")
+	}
+	b.WriteString("saved shot.png\r\nlast line\r\n$ ")
+	term.Feed([]byte(b.String()))
+	tt.Frame()
+	tt.Frame()
+	for _, th := range a.thumbs {
+		th.busy, th.checked, th.path, th.bm = false, time.Now(), filepath.Join(dir, "shot.png"), thumbBitmap(pngOf(60, 30), nil)
+	}
+	tt.Frame()
+	tt.Frame()
+	shot(t, tt, "cards-full-text")
+	_, g := term.ScreenPaths()
+	if len(g.Gaps) != 1 || int(g.Gaps[0].Height)%int(g.CellH) != 0 {
+		t.Errorf("gaps %+v, want one of whole %v rows", g.Gaps, g.CellH)
+	}
+	if _, ok := tt.Find(locales.ImageOpenThumb("shot.png")); !ok {
+		t.Error("no card")
 	}
 }

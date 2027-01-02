@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -220,15 +221,15 @@ func lineEnd(g terminal.ScreenGrid, row int) int {
 // layoutCards places n cards side by side in a line's room under row, from
 // the grid's left, as many as fit its width: in DIPs relative to the
 // terminal's view, with g.Gaps.
-func layoutCards(g terminal.ScreenGrid, row, n int) []ui.Rect {
-	gap := g.Gap(row, thumbRow)
+func layoutCards(g terminal.ScreenGrid, row, n int, room float32) []ui.Rect {
+	gap := g.Gap(row, room)
 	var out []ui.Rect
 	x, right := gap.X, gap.X+gap.W
 	for range n {
 		if x+thumbSide > right {
 			break
 		}
-		out = append(out, ui.Rect{X: x, Y: gap.Y + thumbPad, W: thumbSide, H: thumbSide})
+		out = append(out, ui.Rect{X: x, Y: gap.Y + (room-thumbSide)/2, W: thumbSide, H: thumbSide})
 		x += thumbSide + thumbGap
 	}
 	return out
@@ -404,13 +405,20 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	// these lines' images are read. A line whose images are still read
 	// counts as if shown, so that no more are read above it.
 	slices.Sort(ends)
-	budget := float32(len(g.Ends)) * g.CellH / 2
+	// Rooms are whole rows, so that no row shows cut at the pane's top;
+	// blank rows at the top go out of view freely.
+	room := float32(math.Ceil(float64(thumbRow/g.CellH))) * g.CellH
+	blankTop := 0
+	for blankTop < len(g.Ends) && g.Ends[blankTop] == 0 {
+		blankTop++
+	}
+	budget := float32(len(g.Ends))*g.CellH/2 + float32(blankTop)*g.CellH
 	var gaps []terminal.Gap
 	var placed []int
 	for i := len(ends) - 1; i >= 0; i-- {
 		end := lines[ends[i]]
 		first := end[0].sp
-		g.Gaps = append(gaps, terminal.Gap{Row: ends[i], Height: thumbRow, Path: first.Path, PathRow: first.EndRow})
+		g.Gaps = append(gaps, terminal.Gap{Row: ends[i], Height: room, Path: first.Path, PathRow: first.EndRow})
 		if g.Lift(0) > budget || g.Lift(first.Row) > float32(first.Row)*g.CellH {
 			break
 		}
@@ -460,7 +468,7 @@ func (a *App) imageThumbs(c *ui.Context, pal *palette, s *proto.Session, p *prot
 	g.Gaps = gaps
 	for _, end := range ends {
 		imgs := lines[end]
-		rects := layoutCards(g, end, len(imgs))
+		rects := layoutCards(g, end, len(imgs), gaps[0].Height)
 		for i, im := range imgs[:len(rects)] {
 			sp, r, th := im.sp, rects[i], im.th
 			key := "thumb-" + itoa(sp.Row) + "-" + itoa(sp.Col0) + "-" + itoa(sp.EndRow)
